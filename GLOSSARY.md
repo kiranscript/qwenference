@@ -61,23 +61,43 @@ _Avoid_: sample output, demo
 ### Benchmarking
 
 **Baseline**:
-Another engine run with its default settings on the same machine, as the bar to beat: llama.cpp, with transformers as a floor.
-_Avoid_: competitor, reference
+llama.cpp run by llama-bench with llama-bench's defaults at the pinned llama.cpp commit, on the same machine, as the bar to beat. The values the defaults resolve to are recorded. transformers is a slow floor.
+_Avoid_: competitor, reference, what most users get
 
 **Tuned baseline**:
 llama.cpp with its fastest settings for a cell, found by sweeping. Shown next to the baseline for comparison.
 _Avoid_: best-case llama.cpp, optimized baseline
+
+**Pinned file**:
+A GGUF file identified by its Hugging Face repo, revision and sha256. Only pinned files appear in the grid, and both engines load the same pinned file for a cell.
+_Avoid_: the published file, the GGUF (unqualified)
+
+**Run**:
+One process invocation of an engine's benchmark for one cell, with its own warmup. A cell's 5 runs per engine alternate between engines.
+_Avoid_: repetition, rep (llama-bench's repetitions happen inside one run)
 
 **Grid**:
 The fixed set of benchmark cells (checkpoint × format × test × GPU), committed before any benchmark runs. Every cell is published, including losses.
 _Avoid_: benchmark suite, matrix
 
 **Win**:
-A grid cell where the engine's median beats the baseline's over 5 runs and their min–max ranges don't overlap.
+A grid cell where the engine's median beats a baseline's over 5 runs and their min–max ranges don't overlap. Each cell is labelled separately against the baseline and the tuned baseline.
 _Avoid_: competitive, faster (unqualified)
 
+**Loss**:
+A grid cell where a baseline's median beats the engine's over 5 runs and their min–max ranges don't overlap.
+_Avoid_: regression, slower (unqualified)
+
+**Tie**:
+A grid cell that is neither a win nor a loss against a given baseline.
+_Avoid_: inconclusive, parity (that word is for correctness)
+
+**Headline sentence**:
+The claim sentence the report generates from the tg cells' labels, for example "faster than llama.cpp's defaults in 20 of 27 tg cells (4 ties, 3 losses)". Nobody writes it by hand, and prefill cells never contribute to it.
+_Avoid_: headline claim, tagline
+
 **Bandwidth ceiling**:
-The fastest batch-1 decode a GPU allows: its memory bandwidth divided by the bytes of weights read per token.
+The fastest batch-1 decode a GPU allows for a cell: its memory bandwidth, computed from the measured memory clock, divided by the bytes read per token. Those bytes are the weights (the tied embedding counted once, the MTP head excluded), the recurrent state read and written, and the KV cache read at the test's mean depth.
 _Avoid_: roofline, theoretical max
 
 ### Speculation
