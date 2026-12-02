@@ -21,7 +21,7 @@ llama-quantize --token-embedding-type q8_0 --output-tensor-type q8_0 \
   Qwen3.5-0.8B-BF16.gguf Qwen3.5-0.8B-Q4_0.gguf Q4_0
 ```
 
-At llama.cpp `111f429` (December 2026) the command is deterministic: two runs give the same file, sha256 `bfbb3f676bd1f00f0005a20b5d08760c9b16f230b6b7bfa56b64d303de910870`, containing only F32, Q8_0 and Q4_0 tensors, the fused layout and the MTP head. The hash can change with the llama.cpp commit, so the grid records the hash made at the pinned commit. Current llama.cpp still loads ggml-org's older Q4_0 too, but it isn't used.
+At llama.cpp `111f429` (December 2026) the command is deterministic: two runs give the same file, sha256 `bfbb3f676bd1f00f0005a20b5d08760c9b16f230b6b7bfa56b64d303de910870`, containing only F32, Q8_0 and Q4_0 tensors, the fused layout and the MTP head. The hash can change with the llama.cpp commit, so the grid records the hash made at the pinned commit. The Colab runner remakes the file on every VM and refuses to run if its hash differs (ADR 0006), so the file never has to be hosted. Current llama.cpp still loads ggml-org's older Q4_0 too, but it isn't used.
 
 It is still llama.cpp's file, made by llama.cpp's tool from llama.cpp's published BF16, so both engines load identical bytes. The command and the hash are published. The explicit embedding type keeps the tied embedding at Q8_0, as in ggml-org's file. llama-quantize's default would make it Q6_K, which Release 1 doesn't support. The resulting file has one layout shared with BF16 and Q8_0, and it keeps the MTP head.
 
