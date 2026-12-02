@@ -1,0 +1,12 @@
+# Write the engine from scratch in plain PyTorch
+
+The engine is our own PyTorch, written for one architecture: the `qwen3_5` text model. We aren't extending llama.cpp/ggml, vLLM, SGLang or transformers' model classes. The goal is to be free to change any part of inference with little code and quick edit-and-run iteration. Each of those projects would mean working around large abstractions built for many models.
+
+Custom kernels are added only where profiling shows a need, and each keeps a pure-PyTorch fallback. We already expect two Triton kernels: a quantized matrix-vector multiply and a fused linear-attention decode step. `flash-linear-attention` may be used as a test reference and benchmark, never at inference time.
+
+## Considered Options
+
+- **tinygrad**: its own scheduler decides which kernels run, so we'd give up control of the hot path.
+- **JAX/XLA**: opaque compilation and worse latency at batch size 1.
+- **Mojo/MAX**: lock-in to one vendor's toolchain.
+- **C/CUDA, as llama.cpp does**: the highest speed ceiling, but about ten times the code, and every change needs a rebuild.
