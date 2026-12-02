@@ -29,6 +29,8 @@ Do not substitute files from other publishers. unsloth's "Q4_0" for this checkpo
 
 ## Consequences
 
-The loader must undo llama.cpp's conversion: `A_log` is stored as `-exp(A_log)`, RMSNorm weights as `w + 1`, linear-attention V heads are reordered from grouped to tiled order, and the conv1d weight is reshaped. The pinned files also fuse tensors the reference keeps separate: `attn_qkv_gate` holds the linear-attention QKV and output-gate projections, and `ssm_beta_alpha` holds the beta and alpha projections. The loader splits them back for parity tests, and the fast path may keep them fused. Tensor names are mapped back to the reference's, so tiny-config parity still runs against transformers.
+The loader must undo llama.cpp's conversion: `A_log` is stored as `-exp(A_log)`, RMSNorm weights as `w + 1`, linear-attention V heads are reordered from grouped to tiled order, and the conv1d weight is reshaped. The pinned files also fuse tensors the reference keeps separate: `attn_qkv_gate` holds the linear-attention QKV and output-gate projections, and `ssm_beta_alpha` holds the beta and alpha projections. The forward pass keeps them fused, using one matmul and splitting its output, and the loader also concatenates the full-attention Q, K and V projections and the MLP's gate and up projections at load time, so decode runs fewer, larger matrix-vector multiplies. Only the parity tests split tensors back and map names to the reference's, so tiny-config parity still runs against transformers.
+
+Files are read with `gguf-py`'s memory-mapped `GGUFReader`, and dequantization is checked against `gguf.quants`. We write no GGUF parser of our own.
 
 The tied embedding is 258 MB of the Q4_0 file's 552 MB of weights. That makes the Q8_0 matrix-vector multiply for the output head about half of a Q4_0 cell's bytes read per token.

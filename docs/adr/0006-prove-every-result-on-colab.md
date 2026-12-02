@@ -2,7 +2,11 @@
 
 Every published number, speed and parity alike, comes from a session: a fresh Colab VM started by the committed runner, in which both engines are measured on the same GPU. The local GPU is for development only. Nothing measured on it is published or used to set a test bound.
 
-A result is only as good as a skeptic's ability to rerun it. Anyone can get a Colab T4 for free and an L4 for compute units, then run the same command on the same GPU model within minutes. Nobody can rerun a result from one laptop. The local RTX 3050 A is a rare laptop part with its own power limit, and it is easily mistaken for the Ampere RTX 3050 Laptop GPU, as happened while writing this spec. Release 1 therefore publishes the T4 and the L4. The local GPU shares the L4's architecture (sm_89), so kernels written on it run the same code paths as on the L4, but tuning decisions are confirmed in sessions.
+A result is only as good as a skeptic's ability to rerun it. Anyone can get a Colab T4 for free, then run the same command on the same GPU model within minutes. Nobody can rerun a result from one laptop. The local RTX 3050 A is a rare laptop part with its own power limit, and it is easily mistaken for the Ampere RTX 3050 Laptop GPU, as happened while writing this spec. Release 1 therefore claims one GPU type, the T4, because it is the one every skeptic can get for free.
+
+The engine and the runner still work on every GPU type Colab offers (T4, L4, A100, H100 and G4 today), so anyone can rerun the whole grid on whichever one type they have. Nothing in the engine is chosen per GPU: Triton autotunes in the session on the GPU it runs on, and no kernel depends on BF16 hardware. Before a release, one session of the full grid runs on every other Colab GPU type and must pass parity. Those results are published as unclaimed and never enter the headline sentence.
+
+The local GPU (sm_89) doesn't share the T4's architecture (sm_75), so kernels written locally are run in a T4 session early and often. Free T4 sessions make that cheap.
 
 What a session does, in order:
 

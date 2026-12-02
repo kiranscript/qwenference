@@ -11,11 +11,11 @@ The hybrid text architecture shared by Qwen3.5 and Qwen3.8 checkpoints (`model_t
 _Avoid_: Qwen3, Qwen3-Next, Qwen (unqualified)
 
 **Dev checkpoint**:
-Qwen3.5-0.8B, the checkpoint the engine is built and tested against first. It is developed on the local GPU and its results are published from Colab sessions on the T4 and L4.
+Qwen3.5-0.8B, the checkpoint the engine is built and tested against first. It is developed on the local GPU, and its claimed results come from Colab T4 sessions.
 _Avoid_: small model, test model
 
 **Local GPU**:
-The developer's RTX 3050 A Laptop GPU (Ada, sm_89, 14 SMs, 4 GB on a 64-bit bus, 128 GB/s, 16 MB L2, 50 W), used for development and tests only. It shares its architecture with the L4. Nothing measured on it is published or used to set a test bound.
+The developer's RTX 3050 A Laptop GPU (Ada, sm_89, 14 SMs, 4 GB on a 64-bit bus, 128 GB/s, 16 MB L2, 50 W), used for development and tests only. Its architecture (sm_89) differs from the T4's (sm_75). Nothing measured on it is published or used to set a test bound.
 _Avoid_: dev GPU, RTX 3050 (unqualified; the Ampere RTX 3050 Laptop GPU is a different part)
 
 **Headline checkpoint**:
@@ -101,8 +101,12 @@ A grid cell that is neither a win nor a loss against a given baseline, including
 _Avoid_: inconclusive, parity (that word is for correctness)
 
 **Headline sentence**:
-The claim sentence the report generates from the tg cells' labels, for example "faster than llama.cpp's defaults in 14 of 18 tg cells (3 ties, 1 loss)". Nobody writes it by hand, and prefill cells never contribute to it.
+The claim sentence the report generates from the tg cells' labels, for example "faster than llama.cpp's defaults in 7 of 9 tg cells on the T4 (1 tie, 1 loss)". Nobody writes it by hand, and prefill cells never contribute to it.
 _Avoid_: headline claim, tagline
+
+**Claimed GPU**:
+The one GPU type a release's headline sentence speaks for: the T4 for Release 1, because anyone can get one free on Colab. The grid also runs on every other Colab GPU type, but those results are published as unclaimed.
+_Avoid_: target GPU, main GPU
 
 **Bandwidth ceiling**:
 The fastest batch-1 decode a GPU allows for a cell: its memory bandwidth, computed from the measured memory clock, divided by the bytes read per token. Those bytes are the weights (the tied embedding counted once, the MTP head excluded), the recurrent state read and written, and the KV cache read at the test's mean depth.
