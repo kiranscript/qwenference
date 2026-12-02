@@ -11,7 +11,7 @@ The hybrid text architecture shared by Qwen3.5 and Qwen3.8 checkpoints (`model_t
 _Avoid_: Qwen3, Qwen3-Next, Qwen (unqualified)
 
 **Dev checkpoint**:
-Qwen3.5-0.8B, the checkpoint the engine is built and tested against on a 4 GB laptop GPU.
+Qwen3.5-0.8B, the checkpoint the engine is built and tested against on the local GPU: an RTX 3050 A Laptop GPU (Ada, sm_89, 14 SMs, 4 GB on a 64-bit bus, 128 GB/s, 16 MB L2, 50 W). It is not the Ampere RTX 3050 Laptop GPU, and it shares its architecture with the L4.
 _Avoid_: small model, test model
 
 **Headline checkpoint**:
