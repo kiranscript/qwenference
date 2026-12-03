@@ -8,6 +8,8 @@ from gguf import GGMLQuantizationType, GGUFReader
 from torch import Tensor
 from torch.nn import functional as F
 
+from qwenference.cuda_matvec import bf16_matvec
+
 
 def _rms(x: Tensor, weight: Tensor, eps: float) -> Tensor:
     return x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + eps) * weight
@@ -159,6 +161,7 @@ class Model:
     eps: float
     rope_freqs: Tensor
     n_params: int
+    native_head: bool = False
 
     def new_state(self, capacity: int) -> DecodeState:
         if capacity < 1:
@@ -190,12 +193,18 @@ class Model:
                 layer.gate_up.float() @ _rms(x, 1 + layer.post_norm, self.eps)
             ).chunk(2)
             x = x + layer.down.float() @ (F.silu(gate) * up)
-        logits = self.lm_head.float() @ _rms(x, 1 + self.final_norm, self.eps)
+        normed = _rms(x, 1 + self.final_norm, self.eps)
+        if self.native_head:
+            logits = bf16_matvec(self.lm_head, normed)
+        else:
+            logits = self.lm_head.float() @ normed
         state.position += 1
         return logits
 
 
-def load(path: Path, device: str | torch.device = "cpu") -> Model:
+def load(
+    path: Path, device: str | torch.device = "cpu", *, native_head: bool = False
+) -> Model:
     """Load text weights and reverse the Qwen3.5 converter's layout changes."""
     reader = GGUFReader(path)
     fields = reader.fields
@@ -291,16 +300,20 @@ def load(path: Path, device: str | torch.device = "cpu") -> Model:
         )
 
     embedding = read("token_embd.weight")
+    lm_head = read("output.weight") if "output.weight" in tensors else embedding
+    if native_head and (not lm_head.is_cuda or lm_head.dtype != torch.bfloat16):
+        raise ValueError("The native output head requires CUDA BF16 weights")
     rotary_dim = field("rope.dimension_count")
     rope_freqs = field("rope.freq_base") ** (
         -torch.arange(0, rotary_dim, 2, device=device).float() / rotary_dim
     )
     return Model(
         embedding,
-        read("output.weight") if "output.weight" in tensors else embedding,
+        lm_head,
         layers,
         read("output_norm.weight") - 1,
         field("attention.layer_norm_rms_epsilon"),
         rope_freqs,
         n_params,
+        native_head,
     )

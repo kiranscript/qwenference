@@ -90,7 +90,7 @@ def emit(name, value):
     )
 
 
-def prepare(work, session, revision, build_log):
+def prepare(work, session, revision, build_log, *, candidate_only=False):
     gpu = output(["nvidia-smi", f"--query-gpu={GPU_FIELDS}", "--format=csv,noheader"])
     name, gpu_uuid, driver, capability = gpu.split(", ")
     if name not in ("Tesla T4", "NVIDIA T4", "T4") or capability != "7.5":
@@ -105,49 +105,10 @@ def prepare(work, session, revision, build_log):
     if digest != file["sha256"]:
         raise RuntimeError(f"BF16 SHA-256 mismatch: {digest}")
 
-    source = work / "llama.cpp"
-    source.mkdir()
-    commit = CELL["llama_cpp_commit"]
-    for args in (
-        ["init", "-q"],
-        [
-            "fetch",
-            "-q",
-            "--depth",
-            "1",
-            "https://github.com/ggml-org/llama.cpp.git",
-            commit,
-        ],
-        ["checkout", "-q", "--detach", "FETCH_HEAD"],
-    ):
-        logged(["git", *args], build_log, cwd=source)
-    if output(["git", "rev-parse", "HEAD"], cwd=source) != commit:
-        raise RuntimeError("llama.cpp checkout differs from pin")
-    build = work / "build"
-    options = [
-        "-DGGML_CUDA=ON",
-        f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}",
-    ]
     nvcc = output(["nvcc", "--version"])
-    jobs = min(4, len(os.sched_getaffinity(0)))
-    print(
-        f"Building llama-bench at {commit[:7]} for sm_75 with {jobs} jobs", flush=True
-    )
-    start = time.monotonic()
-    logged(["cmake", "-S", str(source), "-B", str(build), *options], build_log)
-    logged(
-        [
-            "cmake",
-            "--build",
-            str(build),
-            "--target",
-            "llama-bench",
-            "--parallel",
-            str(jobs),
-        ],
-        build_log,
-        progress=True,
-    )
+    binary, baseline_build = (None, None)
+    if not candidate_only:
+        binary, baseline_build = build_llama(work, capability, nvcc, build_log)
     emit(
         "session.json",
         {
@@ -173,16 +134,63 @@ def prepare(work, session, revision, build_log):
             "gpu_system": output(["nvidia-smi"]),
             "model_sha256": digest,
             "qwenference_commit": revision,
-            "llama_cpp": {
-                "commit": commit,
-                "cmake_options": options,
-                "nvcc": nvcc,
-                "build_jobs": jobs,
-                "build_seconds": time.monotonic() - start,
-            },
+            "nvcc": nvcc,
+            "llama_cpp": baseline_build,
         },
     )
-    return model, build / "bin" / "llama-bench"
+    return model, binary
+
+
+def build_llama(work, capability, nvcc, build_log):
+    source = work / "llama.cpp"
+    source.mkdir()
+    commit = CELL["llama_cpp_commit"]
+    for args in (
+        ["init", "-q"],
+        [
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            "https://github.com/ggml-org/llama.cpp.git",
+            commit,
+        ],
+        ["checkout", "-q", "--detach", "FETCH_HEAD"],
+    ):
+        logged(["git", *args], build_log, cwd=source)
+    if output(["git", "rev-parse", "HEAD"], cwd=source) != commit:
+        raise RuntimeError("llama.cpp checkout differs from pin")
+    build = work / "build"
+    options = [
+        "-DGGML_CUDA=ON",
+        f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}",
+    ]
+    jobs = min(4, len(os.sched_getaffinity(0)))
+    print(
+        f"Building llama-bench at {commit[:7]} for sm_75 with {jobs} jobs", flush=True
+    )
+    start = time.monotonic()
+    logged(["cmake", "-S", str(source), "-B", str(build), *options], build_log)
+    logged(
+        [
+            "cmake",
+            "--build",
+            str(build),
+            "--target",
+            "llama-bench",
+            "--parallel",
+            str(jobs),
+        ],
+        build_log,
+        progress=True,
+    )
+    return build / "bin" / "llama-bench", {
+        "commit": commit,
+        "cmake_options": options,
+        "nvcc": nvcc,
+        "build_jobs": jobs,
+        "build_seconds": time.monotonic() - start,
+    }
 
 
 def measured(command, work, name, **kwargs):
@@ -280,7 +288,7 @@ def baseline_resolution(binary, model, work):
     )
 
 
-def install(work, bundle):
+def install(work, bundle, *, candidate_only=False):
     project = work / "project"
     project.mkdir()
     with tarfile.open(
@@ -302,7 +310,7 @@ def install(work, bundle):
                 "--group",
                 "cuda",
                 "--group",
-                "parity",
+                "test" if candidate_only else "parity",
             ],
             log,
             cwd=project,
@@ -367,13 +375,76 @@ def paired(work, project, model, binary, revision):
     emit("paired.json", paired_row(runs, parity))
 
 
-def remote(session, revision, bundle=None):
+def candidate(work, project, model, revision):
+    python = project / ".venv" / "bin" / "python"
+    env = os.environ | {
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "OMP_NUM_THREADS": "2",
+        "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}",
+    }
+    run_options = {"cwd": project, "env": env}
+    test_log = work / "kernel-tests.log"
+    try:
+        logged(
+            [str(python), "-m", "pytest", "-q", "tests/test_cuda_matvec.py"],
+            test_log,
+            **run_options,
+        )
+    finally:
+        emit(test_log.name, test_log.read_text())
+    eager = [str(python), "-m", "benchmarks.eager"]
+    parity = measured(
+        [*eager, "parity", str(model), revision, "--native-head"],
+        work,
+        "native-parity",
+        **run_options,
+    )
+    if not parity["passed"]:
+        raise RuntimeError(f"Native-head logits parity failed: {parity}")
+    report = measured(
+        [str(python), "-m", "benchmarks.profile_head", str(model)],
+        work,
+        "head-profile",
+        **run_options,
+    )
+    rates = {"eager": [], "native-head": []}
+    for index, engine in enumerate(("eager", "native-head", "native-head", "eager"), 1):
+        time.sleep(COOLDOWN_SECONDS)
+        flags = ["--native-head"] if engine == "native-head" else []
+        [row] = measured(
+            [*eager, "measure", str(model), revision, *flags],
+            work,
+            f"{index:02d}-{engine}",
+            **run_options,
+        )
+        rates[engine].append(row["avg_ts"])
+    emit(
+        "candidate.json",
+        {
+            "head_median_ms": report["head_median_ms"],
+            "eager_tokens_per_second": median(rates["eager"]),
+            "native_head_tokens_per_second": median(rates["native-head"]),
+            "parity_passed": parity["passed"],
+        },
+    )
+
+
+def remote(session, revision, bundle=None, *, candidate_only=False):
     with tempfile.TemporaryDirectory(prefix="qwenference-") as directory:
         work = Path(directory)
         build_log = work / "build.log"
         try:
-            project = install(work, bundle) if bundle else None
-            model, binary = prepare(work, session, revision, build_log)
+            project = (
+                install(work, bundle, candidate_only=candidate_only) if bundle else None
+            )
+            model, binary = prepare(
+                work, session, revision, build_log, candidate_only=candidate_only
+            )
+            if candidate_only:
+                assert project is not None
+                candidate(work, project, model, revision)
+                return
+            assert binary is not None
             baseline(binary, model, work, "llama-bench")
             if project is not None:
                 paired(work, project, model, binary, revision)
@@ -385,7 +456,7 @@ def remote(session, revision, bundle=None):
             raise
 
 
-def launch(destination, session, baseline_only):
+def launch(destination, session, baseline_only, candidate_only):
     root = Path(__file__).resolve().parents[1]
     revision = output(["git", "rev-parse", "HEAD"], cwd=root)
     # colab run uploads a single script. Export the committed bytes so the
@@ -417,14 +488,18 @@ def launch(destination, session, baseline_only):
                     "--format=tar.gz",
                     revision,
                     "benchmarks/eager.py",
+                    "benchmarks/profile_head.py",
                     "benchmarks/tg128.py",
                     "pyproject.toml",
                     "qwenference",
+                    "tests/test_cuda_matvec.py",
                     "uv.lock",
                 ],
                 cwd=root,
             )
             command.extend(["--bundle", base64.b64encode(bundle).decode()])
+        if candidate_only:
+            command.append("--candidate-only")
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             for line in process.stdout:
@@ -443,7 +518,13 @@ def launch(destination, session, baseline_only):
                     print(line, end="", flush=True)
             if process.wait() != 0:
                 raise SystemExit(process.returncode)
-    expected = "llama-bench.json" if baseline_only else "paired.json"
+    expected = (
+        "candidate.json"
+        if candidate_only
+        else "llama-bench.json"
+        if baseline_only
+        else "paired.json"
+    )
     if not (destination / expected).is_file():
         raise RuntimeError(f"Colab returned without {expected}")
 
@@ -452,14 +533,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--remote", nargs=2, metavar=("SESSION", "REVISION"))
     parser.add_argument("--bundle", help=argparse.SUPPRESS)
-    parser.add_argument("--baseline-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--baseline-only", action="store_true")
+    modes.add_argument("--candidate-only", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.remote:
         session, revision = args.remote
-        remote(session, revision, args.bundle)
+        remote(session, revision, args.bundle, candidate_only=args.candidate_only)
     elif args.output:
-        launch(args.output, f"qwen-tg128-{uuid.uuid4().hex[:8]}", args.baseline_only)
+        launch(
+            args.output,
+            f"qwen-tg128-{uuid.uuid4().hex[:8]}",
+            args.baseline_only,
+            args.candidate_only,
+        )
     else:
         parser.error("--output is required when launching locally")
 
