@@ -1,0 +1,7 @@
+[
+  "/tmp/qwenference-c8nsv728/project/.venv/bin/python",
+  "-m",
+  "benchmarks.profile_head",
+  "/tmp/qwenference-c8nsv728/Qwen3.5-0.8B-BF16.gguf",
+  "--fused-graph"
+]

@@ -9,6 +9,7 @@ the authenticated Google Colab CLI available locally.
 python3 benchmarks/tg128.py --baseline-only --output benchmarks/results/tg128-baseline
 python3 benchmarks/tg128.py --output benchmarks/results/tg128-paired
 python3 benchmarks/tg128.py --graph --output benchmarks/results/tg128-graph-paired
+python3 benchmarks/tg128.py --fused-graph --output benchmarks/results/tg128-fused-graph-paired
 ```
 
 Each command starts and releases a fresh T4 VM. The runner uploads the committed
@@ -49,8 +50,10 @@ raw repetitions. This mode runs two processes per path in ABBA order.
 python3 benchmarks/tg128.py --candidate-only --output benchmarks/results/tg128-native-head
 python3 benchmarks/tg128.py --candidate-only --native-projections --output benchmarks/results/tg128-native-projections
 python3 benchmarks/tg128.py --candidate-only --graph --output benchmarks/results/tg128-native-graph
+python3 benchmarks/tg128.py --candidate-only --fused-graph --output benchmarks/results/tg128-fused-graph
 ```
 
-The graph uses the native BF16 projections and reads only the live F16 KV
-prefix. The graph parity check compares replay and reset with the uncaptured
-native path at depth zero.
+The graph uses native BF16 projections and reads only the live F16 KV prefix.
+The fused graph also uses native FP32 RMS and L2 normalization. The graph
+parity check compares replay and reset with the same CUDA operations run
+uncaptured at depth zero.
