@@ -1,18 +1,23 @@
 """Run issue #26's BF16 tg128 cell on a fresh Colab T4."""
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
+import io
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from statistics import median
 
 CELL = {
     "checkpoint": "Qwen3.5-0.8B",
@@ -37,6 +42,11 @@ TELEMETRY_FIELDS = (
     "timestamp,clocks.current.sm,clocks.current.memory,power.draw,"
     "temperature.gpu,clocks_event_reasons.active"
 )
+RUN_ORDER = ["llama-bench", "eager", "eager", "llama-bench"] * 2 + [
+    "llama-bench",
+    "eager",
+]
+COOLDOWN_SECONDS = 10
 
 
 def output(command, **kwargs):
@@ -47,11 +57,16 @@ def logged(command, log, **kwargs):
     with log.open("a") as file:
         file.write(f"$ {shlex.join(command)}\n")
         file.flush()
-        subprocess.run(command, stdout=file, stderr=subprocess.STDOUT, check=True, **kwargs)
+        subprocess.run(
+            command, stdout=file, stderr=subprocess.STDOUT, check=True, **kwargs
+        )
 
 
 def emit(name, value):
-    print(ARTIFACT + json.dumps({"name": name, "value": value}, allow_nan=False), flush=True)
+    print(
+        ARTIFACT + json.dumps({"name": name, "value": value}, allow_nan=False),
+        flush=True,
+    )
 
 
 def prepare(work, session, revision, build_log):
@@ -74,14 +89,24 @@ def prepare(work, session, revision, build_log):
     commit = CELL["llama_cpp_commit"]
     for args in (
         ["init", "-q"],
-        ["fetch", "-q", "--depth", "1", "https://github.com/ggml-org/llama.cpp.git", commit],
+        [
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            "https://github.com/ggml-org/llama.cpp.git",
+            commit,
+        ],
         ["checkout", "-q", "--detach", "FETCH_HEAD"],
     ):
         logged(["git", *args], build_log, cwd=source)
     if output(["git", "rev-parse", "HEAD"], cwd=source) != commit:
         raise RuntimeError("llama.cpp checkout differs from pin")
     build = work / "build"
-    options = ["-DGGML_CUDA=ON", f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}"]
+    options = [
+        "-DGGML_CUDA=ON",
+        f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}",
+    ]
     nvcc = output(["nvcc", "--version"])
     print(f"Building llama-bench at {commit[:7]} for sm_75", flush=True)
     start = time.monotonic()
@@ -90,42 +115,66 @@ def prepare(work, session, revision, build_log):
         ["cmake", "--build", str(build), "--target", "llama-bench", "--parallel", "2"],
         build_log,
     )
-    emit("session.json", {
-        "cell": CELL,
-        "session": session,
-        "setup_completed_utc": dt.datetime.now(dt.UTC).isoformat(),
-        "vm_hostname": os.uname().nodename,
-        "vm_os": Path("/etc/os-release").read_text(),
-        "colab_image": {
-            key: os.environ.get(key)
-            for key in ("COLAB_RELEASE_TAG", "COLAB_BACKEND_VERSION", "COLAB_KERNEL_VERSION")
+    emit(
+        "session.json",
+        {
+            "cell": CELL,
+            "session": session,
+            "setup_completed_utc": dt.datetime.now(dt.UTC).isoformat(),
+            "vm_hostname": os.uname().nodename,
+            "vm_os": Path("/etc/os-release").read_text(),
+            "colab_image": {
+                key: os.environ.get(key)
+                for key in (
+                    "COLAB_RELEASE_TAG",
+                    "COLAB_BACKEND_VERSION",
+                    "COLAB_KERNEL_VERSION",
+                )
+            },
+            "gpu": {
+                "name": name,
+                "uuid": gpu_uuid,
+                "driver": driver,
+                "compute_capability": capability,
+            },
+            "gpu_system": output(["nvidia-smi"]),
+            "model_sha256": digest,
+            "qwenference_commit": revision,
+            "llama_cpp": {
+                "commit": commit,
+                "cmake_options": options,
+                "nvcc": nvcc,
+                "build_seconds": time.monotonic() - start,
+            },
         },
-        "gpu": {"name": name, "uuid": gpu_uuid, "driver": driver, "compute_capability": capability},
-        "gpu_system": output(["nvidia-smi"]),
-        "model_sha256": digest,
-        "qwenference_commit": revision,
-        "llama_cpp": {
-            "commit": commit,
-            "cmake_options": options,
-            "nvcc": nvcc,
-            "build_seconds": time.monotonic() - start,
-        },
-    })
+    )
     return model, build / "bin" / "llama-bench"
 
 
-def measured(command, work, name):
-    stdout, stderr, telemetry = (work / f"{name}.{suffix}" for suffix in ("json", "log", "csv"))
+def measured(command, work, name, **kwargs):
+    stdout, stderr, telemetry = (
+        work / f"{name}.{suffix}" for suffix in ("json", "log", "csv")
+    )
     print(f"Running {name}", flush=True)
     try:
-        with stdout.open("w") as out, stderr.open("w") as err, telemetry.open("w") as csv:
+        with (
+            stdout.open("w") as out,
+            stderr.open("w") as err,
+            telemetry.open("w") as csv,
+        ):
             monitor = subprocess.Popen(
-                ["nvidia-smi", f"--query-gpu={TELEMETRY_FIELDS}", "--format=csv", "-lms", "250"],
+                [
+                    "nvidia-smi",
+                    f"--query-gpu={TELEMETRY_FIELDS}",
+                    "--format=csv",
+                    "-lms",
+                    "250",
+                ],
                 stdout=csv,
                 stderr=err,
             )
             try:
-                subprocess.run(command, stdout=out, stderr=err, check=True)
+                subprocess.run(command, stdout=out, stderr=err, check=True, **kwargs)
             finally:
                 monitor.terminate()
                 monitor.wait()
@@ -137,31 +186,164 @@ def measured(command, work, name):
     return result
 
 
-def baseline(binary, model, work, name):
-    # Only select the cell and output format. Verbose logging exposes the resolved
-    # GPU offload and flash attention choices that the JSON prints as auto.
-    flags = [
-        "-m", str(model), "-p", str(CELL["n_prompt"]), "-n", str(CELL["n_gen"]),
-        "-d", str(CELL["n_depth"]), "-o", "json", "-v",
+def baseline_command(binary, model):
+    return [
+        str(binary),
+        "-m",
+        str(model),
+        "-p",
+        str(CELL["n_prompt"]),
+        "-n",
+        str(CELL["n_gen"]),
+        "-d",
+        str(CELL["n_depth"]),
+        "-o",
+        "json",
     ]
-    emit(f"{name}-command.json", [str(binary), *flags])
-    return measured([str(binary), *flags], work, name)
 
 
-def remote(session, revision):
+def baseline(binary, model, work, name):
+    command = baseline_command(binary, model)
+    emit(f"{name}-command.json", command)
+    return measured(command, work, name)
+
+
+def baseline_resolution(binary, model, work):
+    # Probe the same context shape with verbose logging outside the reported runs.
+    command = [*baseline_command(binary, model), "-v", "-r", "1"]
+    path = work / "llama-bench-resolution.log"
+    with path.open("w") as log:
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=log, check=True)
+    log = path.read_text()
+    offload = re.search(r"offloaded (\d+)/(\d+) layers to GPU", log)
+    flash = re.search(
+        r"resolve_fused_ops: Flash Attention (enabled|not supported, set to disabled)",
+        log,
+    )
+    emit(path.name, log)
+    if offload is None or flash is None:
+        raise RuntimeError("Cannot resolve llama-bench GPU offload or flash attention")
+    emit(
+        "llama-bench-resolved.json",
+        {
+            "command": command,
+            "gpu_layers": int(offload[1]),
+            "total_offloadable_layers": int(offload[2]),
+            "flash_attention": flash[1] == "enabled",
+        },
+    )
+
+
+def install(work, bundle):
+    project = work / "project"
+    project.mkdir()
+    with tarfile.open(
+        fileobj=io.BytesIO(base64.b64decode(bundle)), mode="r:gz"
+    ) as archive:
+        archive.extractall(project, filter="data")
+    log = work / "install.log"
+    try:
+        print("Installing locked CUDA and parity dependencies", flush=True)
+        logged([sys.executable, "-m", "pip", "install", "uv==0.12.3"], log)
+        logged(
+            [
+                sys.executable,
+                "-m",
+                "uv",
+                "sync",
+                "--locked",
+                "--no-default-groups",
+                "--group",
+                "cuda",
+                "--group",
+                "parity",
+            ],
+            log,
+            cwd=project,
+        )
+    finally:
+        emit("install.log", log.read_text())
+    return project
+
+
+def paired_row(runs, parity):
+    if not parity["passed"]:
+        raise ValueError("A paired result requires passing logits parity")
+    llama_rate = median(row["avg_ts"] for row in runs["llama-bench"])
+    eager_rate = median(row["avg_ts"] for row in runs["eager"])
+    return {
+        "label": "preliminary, single session",
+        "llama_cpp_tokens_per_second": llama_rate,
+        "eager_tokens_per_second": eager_rate,
+        "eager_over_llama_cpp": eager_rate / llama_rate,
+    }
+
+
+def paired(work, project, model, binary, revision):
+    python = project / ".venv" / "bin" / "python"
+    eager = [str(python), "-m", "benchmarks.eager"]
+    env = os.environ | {"HF_HUB_DISABLE_PROGRESS_BARS": "1", "OMP_NUM_THREADS": "2"}
+    print("Checking cached eager logits against the FP32 reference", flush=True)
+    parity_log = work / "parity.log"
+    try:
+        with parity_log.open("w") as log:
+            parity = json.loads(
+                output(
+                    [*eager, "parity", str(model), revision],
+                    cwd=project,
+                    env=env,
+                    stderr=log,
+                )
+            )
+        emit("parity.json", parity)
+    finally:
+        emit("parity.log", parity_log.read_text())
+    if not parity["passed"]:
+        raise RuntimeError(f"Logits parity failed: {parity}")
+
+    baseline_resolution(binary, model, work)
+    runs = {"llama-bench": [], "eager": []}
+    emit("run-order.json", {"engines": RUN_ORDER, "cooldown_seconds": COOLDOWN_SECONDS})
+    for index, engine in enumerate(RUN_ORDER, start=1):
+        time.sleep(COOLDOWN_SECONDS)
+        name = f"{index:02d}-{engine}"
+        if engine == "llama-bench":
+            result = baseline(binary, model, work, name)
+        else:
+            command = [*eager, "measure", str(model), revision]
+            emit(f"{name}-command.json", command)
+            result = measured(command, work, name, cwd=project, env=env)
+        [row] = result
+        if any(row[key] != CELL[key] for key in ("n_gen", "n_prompt", "n_depth")):
+            raise ValueError(f"Unexpected benchmark cell from {name}")
+        if len(row["samples_ns"]) != CELL["repetitions"]:
+            raise ValueError(f"Unexpected repetition count from {name}")
+        runs[engine].append(row)
+    emit("paired.json", paired_row(runs, parity))
+
+
+def remote(session, revision, bundle=None):
     with tempfile.TemporaryDirectory(prefix="qwenference-") as directory:
         work = Path(directory)
         build_log = work / "build.log"
         try:
-            model, binary = prepare(work, session, revision, build_log)
-            baseline(binary, model, work, "llama-bench")
+            if bundle:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    setup = executor.submit(install, work, bundle)
+                    model, binary = prepare(work, session, revision, build_log)
+                    project = setup.result()
+                paired(work, project, model, binary, revision)
+            else:
+                model, binary = prepare(work, session, revision, build_log)
+                baseline(binary, model, work, "llama-bench")
+                baseline_resolution(binary, model, work)
         except subprocess.CalledProcessError:
             if build_log.exists():
                 print(build_log.read_text()[-12000:], flush=True)
             raise
 
 
-def launch(destination, session):
+def launch(destination, session, baseline_only):
     root = Path(__file__).resolve().parents[1]
     revision = output(["git", "rev-parse", "HEAD"], cwd=root)
     # colab run uploads a single script. Export the committed bytes so the
@@ -172,9 +354,35 @@ def launch(destination, session):
         script = Path(directory) / "tg128.py"
         script.write_text(source + "\n")
         command = [
-            "colab", "run", "--gpu", CELL["gpu"], "--session", session,
-            "--timeout", "7200", str(script), "--remote", session, revision,
+            "colab",
+            "run",
+            "--gpu",
+            CELL["gpu"],
+            "--session",
+            session,
+            "--timeout",
+            "7200",
+            str(script),
+            "--remote",
+            session,
+            revision,
         ]
+        if not baseline_only:
+            bundle = subprocess.check_output(
+                [
+                    "git",
+                    "archive",
+                    "--format=tar.gz",
+                    revision,
+                    "benchmarks/eager.py",
+                    "benchmarks/tg128.py",
+                    "pyproject.toml",
+                    "qwenference",
+                    "uv.lock",
+                ],
+                cwd=root,
+            )
+            command.extend(["--bundle", base64.b64encode(bundle).decode()])
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             for line in process.stdout:
@@ -183,25 +391,33 @@ def launch(destination, session):
                     name, value = artifact["name"], artifact["value"]
                     if not re.fullmatch(r"[A-Za-z0-9_-]+\.(json|log|csv)", name):
                         raise ValueError(f"Invalid artifact name: {name}")
-                    contents = value if isinstance(value, str) else json.dumps(value, indent=2) + "\n"
+                    contents = (
+                        value
+                        if isinstance(value, str)
+                        else json.dumps(value, indent=2) + "\n"
+                    )
                     (destination / name).write_text(contents)
                 else:
                     print(line, end="", flush=True)
             if process.wait() != 0:
                 raise SystemExit(process.returncode)
-    if not (destination / "llama-bench.json").is_file():
-        raise RuntimeError("Colab returned without llama-bench results")
+    expected = "llama-bench.json" if baseline_only else "paired.json"
+    if not (destination / expected).is_file():
+        raise RuntimeError(f"Colab returned without {expected}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--remote", nargs=2, metavar=("SESSION", "REVISION"))
+    parser.add_argument("--bundle", help=argparse.SUPPRESS)
+    parser.add_argument("--baseline-only", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.remote:
-        remote(*args.remote)
+        session, revision = args.remote
+        remote(session, revision, args.bundle)
     elif args.output:
-        launch(args.output, f"qwen-tg128-{uuid.uuid4().hex[:8]}")
+        launch(args.output, f"qwen-tg128-{uuid.uuid4().hex[:8]}", args.baseline_only)
     else:
         parser.error("--output is required when launching locally")
 

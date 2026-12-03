@@ -1,0 +1,35 @@
+[project]
+name = "qwenference"
+version = "0.1.0"
+description = "A from-scratch PyTorch inference engine for Qwen3.5"
+requires-python = "==3.12.*"
+dependencies = ["gguf==0.19.0"]
+
+[dependency-groups]
+parity = ["transformers==5.25.0"]
+cpu = ["torch==2.9.1"]
+cuda = ["torch==2.9.1"]
+test = ["pytest", {include-group = "parity"}]
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+default-groups = ["cpu", "test"]
+conflicts = [[{group = "cpu"}, {group = "cuda"}]]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = [{index = "pytorch-cu126", group = "cuda"}, {index = "pytorch-cpu", group = "cpu"}]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
