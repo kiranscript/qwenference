@@ -1,0 +1,15 @@
+{
+  "engines": [
+    "llama-bench",
+    "eager",
+    "eager",
+    "llama-bench",
+    "llama-bench",
+    "eager",
+    "eager",
+    "llama-bench",
+    "llama-bench",
+    "eager"
+  ],
+  "cooldown_seconds": 10
+}

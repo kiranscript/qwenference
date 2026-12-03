@@ -1,0 +1,6 @@
+[
+  "/tmp/qwenference-usas6m0u/project/.venv/bin/python",
+  "-m",
+  "benchmarks.profile_head",
+  "/tmp/qwenference-usas6m0u/Qwen3.5-0.8B-BF16.gguf"
+]

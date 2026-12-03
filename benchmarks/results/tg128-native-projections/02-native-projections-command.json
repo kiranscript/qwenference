@@ -1,0 +1,9 @@
+[
+  "/tmp/qwenference-1hecpv44/project/.venv/bin/python",
+  "-m",
+  "benchmarks.eager",
+  "measure",
+  "/tmp/qwenference-1hecpv44/Qwen3.5-0.8B-BF16.gguf",
+  "3e94dcfaf28679ba6422c4033afb95e70d1a8a0b",
+  "--native-projections"
+]

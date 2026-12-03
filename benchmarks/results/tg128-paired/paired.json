@@ -1,0 +1,6 @@
+{
+  "label": "preliminary, single session",
+  "llama_cpp_tokens_per_second": 94.498889,
+  "eager_tokens_per_second": 24.61553482741134,
+  "eager_over_llama_cpp": 0.2604849124460219
+}

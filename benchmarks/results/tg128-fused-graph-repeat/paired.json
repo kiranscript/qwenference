@@ -1,0 +1,6 @@
+{
+  "label": "preliminary, single session",
+  "llama_cpp_tokens_per_second": 98.870966,
+  "fused_graph_tokens_per_second": 120.9168220431596,
+  "fused_graph_over_llama_cpp": 1.222976035686347
+}
