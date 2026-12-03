@@ -176,13 +176,17 @@ def measured(command, work, name, **kwargs):
             try:
                 subprocess.run(command, stdout=out, stderr=err, check=True, **kwargs)
             finally:
-                monitor.terminate()
+                monitor_exited = monitor.poll() is not None
+                if not monitor_exited:
+                    monitor.terminate()
                 monitor.wait()
     finally:
         emit(stderr.name, stderr.read_text())
         emit(telemetry.name, telemetry.read_text())
     result = json.loads(stdout.read_text())
     emit(stdout.name, result)
+    if monitor_exited or len(telemetry.read_text().splitlines()) < 2:
+        raise RuntimeError(f"Missing continuous GPU telemetry for {name}")
     return result
 
 

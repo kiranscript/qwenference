@@ -154,14 +154,48 @@ def eager_row(path, revision):
         decode(CELL["n_gen"])
         samples.append(time.perf_counter_ns() - start)
     rates = [CELL["n_gen"] * 1e9 / elapsed for elapsed in samples]
+    cpu_info = next(
+        line.split(":", 1)[1].strip()
+        for line in Path("/proc/cpuinfo").read_text().splitlines()
+        if line.startswith("model name")
+    )
     return [
         {
             "build_commit": revision,
+            "build_number": None,
+            "cpu_info": cpu_info,
             "backends": "PyTorch CUDA",
             "gpu_info": torch.cuda.get_device_name(device),
             "model_filename": str(path),
             "model_type": CELL["checkpoint"] + " BF16",
             "model_size": path.stat().st_size,
+            "model_n_params": model.n_params,
+            "n_batch": 1,
+            "n_ubatch": 1,
+            "n_threads": torch.get_num_threads(),
+            # llama-bench fields without a PyTorch counterpart use JSON null.
+            "cpu_mask": None,
+            "cpu_strict": None,
+            "poll": None,
+            "type_k": "f16",
+            "type_v": "f16",
+            "n_gpu_layers": len(model.layers),
+            "n_cpu_moe": 0,
+            "split_mode": "none",
+            "main_gpu": device.index or 0,
+            "no_kv_offload": False,
+            "flash_attn": 0,
+            "devices": torch.cuda.get_device_name(device),
+            "tensor_split": None,
+            "tensor_buft_overrides": None,
+            "load_mode": "mmap",
+            "lazy_mode": None,
+            "embeddings": False,
+            "no_op_offload": None,
+            "no_host": None,
+            "repack": False,
+            "fit_target": None,
+            "fit_min_ctx": None,
             "n_prompt": CELL["n_prompt"],
             "n_gen": CELL["n_gen"],
             "n_depth": CELL["n_depth"],
@@ -175,7 +209,6 @@ def eager_row(path, revision):
             "torch": torch.__version__,
             "triton": importlib.metadata.version("triton"),
             "cuda": torch.version.cuda,
-            "batch_size": 1,
             "warmup_tokens": 1,
             "decode_dtype": "f32",
             "weight_dtype": "bf16/f32 stored, widened to f32 for each matmul",

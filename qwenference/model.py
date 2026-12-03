@@ -158,6 +158,7 @@ class Model:
     final_norm: Tensor
     eps: float
     rope_freqs: Tensor
+    n_params: int
 
     def new_state(self, capacity: int) -> DecodeState:
         if capacity < 1:
@@ -205,9 +206,12 @@ def load(path: Path, device: str | torch.device = "cpu") -> Model:
         return fields[f"qwen35.{name}"].contents()
 
     tensors = {tensor.name: tensor for tensor in reader.tensors}
+    n_params = 0
 
     def read(name: str) -> Tensor:
+        nonlocal n_params
         tensor = tensors[name]
+        n_params += tensor.n_elements
         if tensor.tensor_type == GGMLQuantizationType.BF16:
             raw = tensor.data.view("i2").copy()
             return torch.from_numpy(raw).view(torch.bfloat16).to(device)
@@ -298,4 +302,5 @@ def load(path: Path, device: str | torch.device = "cpu") -> Model:
         read("output_norm.weight") - 1,
         field("attention.layer_norm_rms_epsilon"),
         rope_freqs,
+        n_params,
     )
