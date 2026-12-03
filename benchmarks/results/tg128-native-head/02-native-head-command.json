@@ -1,0 +1,9 @@
+[
+  "/tmp/qwenference-usas6m0u/project/.venv/bin/python",
+  "-m",
+  "benchmarks.eager",
+  "measure",
+  "/tmp/qwenference-usas6m0u/Qwen3.5-0.8B-BF16.gguf",
+  "3af40274d5413122e013e903c4e891bb21eb5713",
+  "--native-head"
+]
