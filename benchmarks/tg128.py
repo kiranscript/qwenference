@@ -52,10 +52,32 @@ def output(command, **kwargs):
     return subprocess.check_output(command, text=True, **kwargs).strip()
 
 
-def logged(command, log, **kwargs):
+def logged(command, log, *, progress=False, **kwargs):
     with log.open("a") as file:
         file.write(f"$ {shlex.join(command)}\n")
         file.flush()
+        if progress:
+            with subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                **kwargs,
+            ) as process:
+                assert process.stdout is not None
+                next_update = 0.0
+                for line in process.stdout:
+                    file.write(line)
+                    if (
+                        line.lstrip().startswith("[")
+                        and time.monotonic() >= next_update
+                    ):
+                        print(line.strip(), flush=True)
+                        file.flush()
+                        next_update = time.monotonic() + 90
+                if process.wait() != 0:
+                    raise subprocess.CalledProcessError(process.returncode, command)
+            return
         subprocess.run(
             command, stdout=file, stderr=subprocess.STDOUT, check=True, **kwargs
         )
@@ -107,12 +129,24 @@ def prepare(work, session, revision, build_log):
         f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}",
     ]
     nvcc = output(["nvcc", "--version"])
-    print(f"Building llama-bench at {commit[:7]} for sm_75", flush=True)
+    jobs = min(4, len(os.sched_getaffinity(0)))
+    print(
+        f"Building llama-bench at {commit[:7]} for sm_75 with {jobs} jobs", flush=True
+    )
     start = time.monotonic()
     logged(["cmake", "-S", str(source), "-B", str(build), *options], build_log)
     logged(
-        ["cmake", "--build", str(build), "--target", "llama-bench", "--parallel", "2"],
+        [
+            "cmake",
+            "--build",
+            str(build),
+            "--target",
+            "llama-bench",
+            "--parallel",
+            str(jobs),
+        ],
         build_log,
+        progress=True,
     )
     emit(
         "session.json",
@@ -143,6 +177,7 @@ def prepare(work, session, revision, build_log):
                 "commit": commit,
                 "cmake_options": options,
                 "nvcc": nvcc,
+                "build_jobs": jobs,
                 "build_seconds": time.monotonic() - start,
             },
         },
@@ -339,10 +374,10 @@ def remote(session, revision, bundle=None):
         try:
             project = install(work, bundle) if bundle else None
             model, binary = prepare(work, session, revision, build_log)
+            baseline(binary, model, work, "llama-bench")
             if project is not None:
                 paired(work, project, model, binary, revision)
             else:
-                baseline(binary, model, work, "llama-bench")
                 baseline_resolution(binary, model, work)
         except subprocess.CalledProcessError:
             if build_log.exists():

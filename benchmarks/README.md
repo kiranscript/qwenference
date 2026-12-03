@@ -10,10 +10,11 @@ python3 benchmarks/tg128.py --output benchmarks/results/tg128-paired
 
 Each command starts and releases a fresh T4 VM. The runner uploads the committed
 source, verifies the BF16 GGUF's SHA-256, and builds the pinned llama.cpp for
-sm_75. It streams artifacts back as each stage finishes. Use a new output
-directory for each session.
+sm_75. It saves the standalone `llama-bench.json` immediately after the build
+and streams artifacts back as each stage finishes. Use a new output directory
+for each session. The paired session reruns llama-bench after the logits check.
 
-The paired session first compares cached eager logits at every position of the
+Before paired timing, the session compares cached eager logits at every position of the
 32-token sequence declared in [eager.py](eager.py) against FP32 Transformers
 prefill from the pinned original checkpoint. The gate is a maximum absolute
 error of 0.125 over all positions and vocabulary logits. This allows for the
