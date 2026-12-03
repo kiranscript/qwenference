@@ -1,0 +1,9 @@
+{
+  "head_median_ms": {
+    "torch": 11.692048072814941,
+    "native": 1.9052000045776367
+  },
+  "native_projections_tokens_per_second": 37.08737502790169,
+  "graph_tokens_per_second": 101.36265478396379,
+  "parity_passed": true
+}

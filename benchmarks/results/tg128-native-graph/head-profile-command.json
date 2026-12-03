@@ -1,0 +1,7 @@
+[
+  "/tmp/qwenference-59ohatao/project/.venv/bin/python",
+  "-m",
+  "benchmarks.profile_head",
+  "/tmp/qwenference-59ohatao/Qwen3.5-0.8B-BF16.gguf",
+  "--graph"
+]

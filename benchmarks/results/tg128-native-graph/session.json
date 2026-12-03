@@ -1,0 +1,39 @@
+{
+  "cell": {
+    "checkpoint": "Qwen3.5-0.8B",
+    "format": "BF16",
+    "gpu": "T4",
+    "batch_size": 1,
+    "n_prompt": 0,
+    "n_gen": 128,
+    "n_depth": 0,
+    "repetitions": 5,
+    "file": {
+      "repo": "ggml-org/Qwen3.5-0.8B-GGUF",
+      "revision": "1c0b5292de5ccd62235595d1557c0d70d46c3d9d",
+      "name": "Qwen3.5-0.8B-BF16.gguf",
+      "sha256": "1ca0d083937afb71f6d8b21b509e99ffa03d16a9d94ac949dbdd75240357d4de"
+    },
+    "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892"
+  },
+  "session": "qwen-tg128-a87617f2",
+  "setup_completed_utc": "2026-12-03T09:47:32.498266+00:00",
+  "vm_hostname": "5032604d6f90",
+  "vm_os": "PRETTY_NAME=\"Ubuntu 24.04.4 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.4 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo\n",
+  "colab_image": {
+    "COLAB_RELEASE_TAG": "release-colab-external-images_20261130-060043_RC00",
+    "COLAB_BACKEND_VERSION": "next",
+    "COLAB_KERNEL_VERSION": null
+  },
+  "gpu": {
+    "name": "Tesla T4",
+    "uuid": "GPU-789c7072-5739-09f6-981d-dbf200a9e34b",
+    "driver": "580.82.07",
+    "compute_capability": "7.5"
+  },
+  "gpu_system": "Thu Dec  3 09:47:32 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  Tesla T4                       Off |   00000000:00:04.0 Off |                    0 |\n| N/A   50C    P8             10W /   70W |       0MiB /  15360MiB |      0%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|  No running processes found                                                             |\n+-----------------------------------------------------------------------------------------+",
+  "model_sha256": "1ca0d083937afb71f6d8b21b509e99ffa03d16a9d94ac949dbdd75240357d4de",
+  "qwenference_commit": "642b78e041717d81100c13772ca40889caa28bdd",
+  "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0",
+  "llama_cpp": null
+}
