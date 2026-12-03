@@ -1,0 +1,7 @@
+[
+  "/tmp/qwenference-1hecpv44/project/.venv/bin/python",
+  "-m",
+  "benchmarks.profile_head",
+  "/tmp/qwenference-1hecpv44/Qwen3.5-0.8B-BF16.gguf",
+  "--native-projections"
+]
