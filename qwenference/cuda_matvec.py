@@ -15,7 +15,7 @@ def _load_kernel() -> None:
         name="qwenference_cuda_matvec",
         sources=[
             str(Path(__file__).with_name(name))
-            for name in ("cuda_matvec.cu", "cuda_attention.cu")
+            for name in ("cuda_matvec.cu", "cuda_attention.cu", "cuda_norm.cu")
         ],
         extra_cuda_cflags=["-O3"],
         is_python_module=False,
@@ -34,3 +34,11 @@ def decode_attention(
     """Read the active FP16 KV prefix at a device-resident, zero-based position."""
     _load_kernel()
     return torch.ops.qwenference.decode_attention(query, keys, values, position)
+
+
+def normalize_rows(
+    input: Tensor, weight: Tensor | None, gate: Tensor | None, epsilon: float
+) -> Tensor:
+    """Apply FP32 RMS normalization with an optional SiLU gate, or L2 normalization."""
+    _load_kernel()
+    return torch.ops.qwenference.normalize_rows(input, weight, gate, epsilon)

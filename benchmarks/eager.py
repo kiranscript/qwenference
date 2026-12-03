@@ -104,13 +104,23 @@ def _reference_logits(tokens, device):
 
 @torch.inference_mode()
 def check_logits(
-    path, device, *, native_head=False, native_projections=False, graph=False
+    path,
+    device,
+    *,
+    native_head=False,
+    native_projections=False,
+    graph=False,
+    fused_norms=False,
 ):
     fp32_math()
     tokens = PARITY["token_ids"]
     expected = _reference_logits(tokens, device)
     eager = load(
-        path, device, native_head=native_head, native_projections=native_projections
+        path,
+        device,
+        native_head=native_head,
+        native_projections=native_projections,
+        fused_norms=fused_norms,
     )
     state = eager.new_state(len(tokens))
     uncaptured = torch.stack([eager.decode(token, state) for token in tokens])
@@ -141,6 +151,7 @@ def check_logits(
         "native_head": native_head,
         "native_projections": native_projections,
         "graph": graph,
+        "fused_norms": fused_norms,
         **graph_checks,
         "max_absolute_logit_error": max_error,
         "mean_absolute_logit_error": errors.mean().item() if finite else None,
@@ -156,12 +167,22 @@ def check_logits(
 
 
 def eager_row(
-    path, revision, *, native_head=False, native_projections=False, graph=False
+    path,
+    revision,
+    *,
+    native_head=False,
+    native_projections=False,
+    graph=False,
+    fused_norms=False,
 ):
     fp32_math()
     device = torch.device("cuda")
     model = load(
-        path, device, native_head=native_head, native_projections=native_projections
+        path,
+        device,
+        native_head=native_head,
+        native_projections=native_projections,
+        fused_norms=fused_norms,
     )
     captured = GraphDecoder(model, CELL["n_gen"]) if graph else None
     state = captured.state if captured is not None else model.new_state(CELL["n_gen"])
@@ -209,6 +230,7 @@ def eager_row(
             "native_head": native_head,
             "native_projections": native_projections,
             "cuda_graph": graph,
+            "fused_norms": fused_norms,
             "gpu_info": torch.cuda.get_device_name(device),
             "model_filename": str(path),
             "model_type": CELL["checkpoint"] + " BF16",
@@ -280,11 +302,13 @@ def main():
     kernels.add_argument("--native-head", action="store_true")
     kernels.add_argument("--native-projections", action="store_true")
     kernels.add_argument("--graph", action="store_true")
+    kernels.add_argument("--fused-graph", action="store_true")
     args = parser.parse_args()
     options = {
         "native_head": args.native_head,
-        "native_projections": args.native_projections or args.graph,
-        "graph": args.graph,
+        "native_projections": args.native_projections or args.graph or args.fused_graph,
+        "graph": args.graph or args.fused_graph,
+        "fused_norms": args.fused_graph,
     }
 
     if args.mode == "parity":

@@ -15,9 +15,11 @@ from qwenference.model import load
 
 
 @torch.inference_mode()
-def profile_head(path, *, native_projections=False, graph=False):
+def profile_head(path, *, native_projections=False, graph=False, fused_norms=False):
     fp32_math()
-    model = load(path, "cuda", native_projections=native_projections)
+    model = load(
+        path, "cuda", native_projections=native_projections, fused_norms=fused_norms
+    )
     weights = model.lm_head
     generator = torch.Generator(device="cuda").manual_seed(43)
     activation = torch.randn(
@@ -74,7 +76,9 @@ def profile_head(path, *, native_projections=False, graph=False):
         "head_samples_ms": samples,
         "head_median_ms": {name: median(values) for name, values in samples.items()},
         "profiled_tokens": 4,
-        "profiled_engine": "graph"
+        "profiled_engine": "fused-graph"
+        if fused_norms
+        else "graph"
         if graph
         else "native-projections"
         if native_projections
@@ -99,13 +103,17 @@ if __name__ == "__main__":
     parser.add_argument("model", type=Path)
     parser.add_argument("--native-projections", action="store_true")
     parser.add_argument("--graph", action="store_true")
+    parser.add_argument("--fused-graph", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
             profile_head(
                 args.model,
-                native_projections=args.native_projections or args.graph,
-                graph=args.graph,
+                native_projections=args.native_projections
+                or args.graph
+                or args.fused_graph,
+                graph=args.graph or args.fused_graph,
+                fused_norms=args.fused_graph,
             ),
             allow_nan=False,
         )

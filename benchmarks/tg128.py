@@ -399,6 +399,7 @@ def candidate(work, project, model, revision, *, variant):
                 "-q",
                 "tests/test_cuda_matvec.py",
                 "tests/test_cuda_attention.py",
+                "tests/test_cuda_norm.py",
             ],
             test_log,
             **run_options,
@@ -427,7 +428,9 @@ def candidate(work, project, model, revision, *, variant):
         "head-profile",
         **run_options,
     )
-    control = "native-projections" if variant == "graph" else "eager"
+    control = {"fused-graph": "graph", "graph": "native-projections"}.get(
+        variant, "eager"
+    )
     rates = {control: [], variant: []}
     for index, engine in enumerate((control, variant, variant, control), 1):
         time.sleep(COOLDOWN_SECONDS)
@@ -515,6 +518,7 @@ def launch(destination, session, baseline_only, candidate_only, variant):
                     "qwenference",
                     "tests/test_cuda_matvec.py",
                     "tests/test_cuda_attention.py",
+                    "tests/test_cuda_norm.py",
                     "uv.lock",
                 ],
                 cwd=root,
@@ -522,7 +526,7 @@ def launch(destination, session, baseline_only, candidate_only, variant):
             command.extend(["--bundle", base64.b64encode(bundle).decode()])
         if candidate_only:
             command.append("--candidate-only")
-        if variant in ("native-projections", "graph"):
+        if variant in ("native-projections", "graph", "fused-graph"):
             command.append(f"--{variant}")
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
@@ -563,10 +567,13 @@ def main():
     kernels = parser.add_mutually_exclusive_group()
     kernels.add_argument("--native-projections", action="store_true")
     kernels.add_argument("--graph", action="store_true")
+    kernels.add_argument("--fused-graph", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     variant = (
-        "graph"
+        "fused-graph"
+        if args.fused_graph
+        else "graph"
         if args.graph
         else "native-projections"
         if args.native_projections

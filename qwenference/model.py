@@ -9,7 +9,7 @@ from gguf import GGMLQuantizationType, GGUFReader
 from torch import Tensor
 from torch.nn import functional as F
 
-from qwenference.cuda_matvec import bf16_matvec, decode_attention
+from qwenference.cuda_matvec import bf16_matvec, decode_attention, normalize_rows
 
 
 def _eager_matvec(weights: Tensor, vector: Tensor) -> Tensor:
@@ -22,11 +22,23 @@ def _native_matvec(weights: Tensor, vector: Tensor) -> Tensor:
     return _eager_matvec(weights, vector)
 
 
-def _rms(x: Tensor, weight: Tensor, eps: float) -> Tensor:
-    return x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + eps) * weight
+def _rms(
+    x: Tensor,
+    weight: Tensor,
+    eps: float,
+    *,
+    fused: bool = False,
+    gate: Tensor | None = None,
+) -> Tensor:
+    if fused:
+        return normalize_rows(x, weight, gate, eps)
+    result = x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + eps) * weight
+    return result if gate is None else result * F.silu(gate)
 
 
-def _unit(x: Tensor) -> Tensor:
+def _unit(x: Tensor, fused: bool) -> Tensor:
+    if fused:
+        return normalize_rows(x, None, None, 1e-6)
     return x * torch.rsqrt(x.square().sum(dim=-1, keepdim=True) + 1e-6)
 
 
@@ -73,7 +85,7 @@ class _LinearAttention:
     qkv_gate: Tensor
     beta_alpha: Tensor
     conv: Tensor
-    a_log: Tensor
+    decay_rate: Tensor
     dt_bias: Tensor
     norm: Tensor
     out: Tensor
@@ -81,7 +93,7 @@ class _LinearAttention:
     head_dim: int
 
     def new_state(self, capacity: int) -> _RecurrentState:
-        value_heads = self.a_log.numel()
+        value_heads = self.decay_rate.numel()
         return _RecurrentState(
             self.conv.new_zeros(self.conv.shape),
             self.conv.new_zeros((value_heads, self.head_dim, self.head_dim)),
@@ -93,8 +105,9 @@ class _LinearAttention:
         state: _RecurrentState,
         eps: float,
         matvec: Callable[[Tensor, Tensor], Tensor],
+        fused_norms: bool,
     ) -> Tensor:
-        value_heads = self.a_log.numel()
+        value_heads = self.decay_rate.numel()
         key_size = self.key_heads * self.head_dim
         value_size = value_heads * self.head_dim
         projected, gate = matvec(self.qkv_gate, x).split(
@@ -108,17 +121,20 @@ class _LinearAttention:
             (key_size, key_size, value_size)
         )
         repeats = value_heads // self.key_heads
-        q = _unit(q.view(-1, self.head_dim)).repeat_interleave(repeats, dim=0)
-        k = _unit(k.view(-1, self.head_dim)).repeat_interleave(repeats, dim=0)
+        q = _unit(q.view(-1, self.head_dim), fused_norms)
+        k = _unit(k.view(-1, self.head_dim), fused_norms)
+        if repeats != 1:
+            q = q.repeat_interleave(repeats, dim=0)
+            k = k.repeat_interleave(repeats, dim=0)
         v = v.view(value_heads, self.head_dim)
-        decay = (-self.a_log.exp() * F.softplus(alpha + self.dt_bias)).exp()
+        decay = (self.decay_rate * F.softplus(alpha + self.dt_bias)).exp()
         matrix = state.matrix
         matrix.mul_(decay[:, None, None])
         predicted = torch.bmm(k[:, None, :], matrix).squeeze(1)
         delta = (v - predicted) * beta.sigmoid()[:, None]
         matrix.addcmul_(k[:, :, None], delta[:, None, :])
         mixed = torch.bmm(q[:, None, :], matrix).squeeze(1) * self.head_dim**-0.5
-        gated = _rms(mixed, self.norm, eps) * F.silu(gate.view_as(mixed))
+        gated = _rms(mixed, self.norm, eps, fused=fused_norms, gate=gate.view_as(mixed))
         return matvec(self.out, gated.flatten())
 
 
@@ -145,6 +161,7 @@ class _FullAttention:
         sin: Tensor,
         eps: float,
         matvec: Callable[[Tensor, Tensor], Tensor],
+        fused_norms: bool,
     ) -> Tensor:
         head_dim = self.k_norm.numel()
         q_gate, k, v = matvec(self.qkv, x).split(
@@ -155,8 +172,12 @@ class _FullAttention:
             )
         )
         q, gate = q_gate.view(self.heads, 2 * head_dim).chunk(2, dim=-1)
-        q = _rope(_rms(q, 1 + self.q_norm, eps), cos, sin)
-        k = _rope(_rms(k.view(self.kv_heads, head_dim), 1 + self.k_norm, eps), cos, sin)
+        q = _rope(_rms(q, self.q_norm, eps, fused=fused_norms), cos, sin)
+        k = _rope(
+            _rms(k.view(self.kv_heads, head_dim), self.k_norm, eps, fused=fused_norms),
+            cos,
+            sin,
+        )
         v = v.view(self.kv_heads, head_dim)
         if isinstance(pos, Tensor):
             state.keys.index_copy_(1, pos, k[:, None, :].half())
@@ -193,6 +214,7 @@ class Model:
     n_params: int
     native_head: bool = False
     native_projections: bool = False
+    fused_norms: bool = False
 
     def new_state(self, capacity: int) -> DecodeState:
         if capacity < 1:
@@ -221,21 +243,24 @@ class Model:
             x = self.embedding[token].float()
         matvec = _native_matvec if self.native_projections else _eager_matvec
         for layer, memory in zip(self.layers, state.layers, strict=True):
-            normed = _rms(x, 1 + layer.input_norm, self.eps)
+            normed = _rms(x, layer.input_norm, self.eps, fused=self.fused_norms)
             if isinstance(layer.attention, _LinearAttention):
                 assert isinstance(memory, _RecurrentState)
-                attention = layer.attention.step(normed, memory, self.eps, matvec)
+                attention = layer.attention.step(
+                    normed, memory, self.eps, matvec, self.fused_norms
+                )
             else:
                 assert isinstance(memory, _KVCache)
                 attention = layer.attention.step(
-                    normed, memory, pos, cos, sin, self.eps, matvec
+                    normed, memory, pos, cos, sin, self.eps, matvec, self.fused_norms
                 )
             x = x + attention
             gate, up = matvec(
-                layer.gate_up, _rms(x, 1 + layer.post_norm, self.eps)
+                layer.gate_up,
+                _rms(x, layer.post_norm, self.eps, fused=self.fused_norms),
             ).chunk(2)
             x = x + matvec(layer.down, F.silu(gate) * up)
-        normed = _rms(x, 1 + self.final_norm, self.eps)
+        normed = _rms(x, self.final_norm, self.eps, fused=self.fused_norms)
         if self.native_head or self.native_projections:
             return bf16_matvec(self.lm_head, normed)
         return _eager_matvec(self.lm_head, normed)
@@ -247,6 +272,7 @@ def load(
     *,
     native_head: bool = False,
     native_projections: bool = False,
+    fused_norms: bool = False,
 ) -> Model:
     """Load text weights and reverse the Qwen3.5 converter's layout changes."""
     reader = GGUFReader(path)
@@ -299,6 +325,7 @@ def load(
     if "qwen35.nextn_predict_layers" in fields:
         n_layers -= field("nextn_predict_layers")
     layers = []
+    # GGUF stores the effective RMS scalars and the negative decay rate.
     for index, linear in enumerate(field("attention.recurrent_layers")[:n_layers]):
         prefix = f"blk.{index}."
 
@@ -316,9 +343,9 @@ def load(
                 group_qkv(
                     weight("ssm_conv1d").reshape(2 * key_size + value_size, -1)
                 ).float(),
-                grouped(-read(prefix + "ssm_a"), 0, 1).log(),
+                grouped(read(prefix + "ssm_a"), 0, 1),
                 grouped(read(prefix + "ssm_dt.bias"), 0, 1),
-                weight("ssm_norm"),
+                weight("ssm_norm").float(),
                 grouped(weight("ssm_out"), 1, head_dim),
                 key_heads,
                 head_dim,
@@ -326,16 +353,16 @@ def load(
         else:
             attention = _FullAttention(
                 torch.cat((weight("attn_q"), weight("attn_k"), weight("attn_v"))),
-                weight("attn_q_norm") - 1,
-                weight("attn_k_norm") - 1,
+                weight("attn_q_norm").float(),
+                weight("attn_k_norm").float(),
                 weight("attn_output"),
                 field("attention.head_count"),
                 field("attention.head_count_kv"),
             )
         layers.append(
             _Layer(
-                weight("attn_norm") - 1,
-                weight("post_attention_norm") - 1,
+                weight("attn_norm").float(),
+                weight("post_attention_norm").float(),
                 attention,
                 torch.cat((weight("ffn_gate"), weight("ffn_up"))),
                 weight("ffn_down"),
@@ -348,6 +375,8 @@ def load(
         not lm_head.is_cuda or lm_head.dtype != torch.bfloat16
     ):
         raise ValueError("Native projections require a CUDA BF16 output head")
+    if fused_norms and not lm_head.is_cuda:
+        raise ValueError("Fused normalization requires a CUDA model")
     rotary_dim = field("rope.dimension_count")
     rope_freqs = field("rope.freq_base") ** (
         -torch.arange(0, rotary_dim, 2, device=device).float() / rotary_dim
@@ -356,10 +385,11 @@ def load(
         embedding,
         lm_head,
         layers,
-        read("output_norm.weight") - 1,
+        read("output_norm.weight").float(),
         field("attention.layer_norm_rms_epsilon"),
         rope_freqs,
         n_params,
         native_head,
         native_projections,
+        fused_norms,
     )
