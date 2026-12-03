@@ -122,17 +122,19 @@ def check_logits(
         native_projections=native_projections,
         fused_norms=fused_norms,
     )
-    state = eager.new_state(len(tokens))
-    uncaptured = torch.stack([eager.decode(token, state) for token in tokens])
     graph_checks = {}
-    actual = uncaptured
     if graph:
+        uncaptured = GraphDecoder(eager, len(tokens), capture=False)
+        expected_replay = torch.stack([uncaptured.decode(token) for token in tokens])
         decoder = GraphDecoder(eager, len(tokens))
         actual = torch.stack([decoder.decode(token).clone() for token in tokens])
         decoder.reset()
-        reset_error = (decoder.decode(tokens[0]) - uncaptured[0]).abs().max().item()
-        graph_error = (actual - uncaptured).abs().max().item()
+        reset_error = (
+            (decoder.decode(tokens[0]) - expected_replay[0]).abs().max().item()
+        )
+        graph_error = (actual - expected_replay).abs().max().item()
         graph_checks = {
+            "graph_reference": "Same CUDA operations without graph capture",
             "graph_max_absolute_error": graph_error
             if math.isfinite(graph_error)
             else None,
@@ -142,6 +144,9 @@ def check_logits(
             "graph_tolerance": 1e-3,
             "graph_passed": graph_error <= 1e-3 and reset_error <= 1e-3,
         }
+    else:
+        state = eager.new_state(len(tokens))
+        actual = torch.stack([eager.decode(token, state) for token in tokens])
     errors = (actual - expected).abs()
     finite = bool(errors.isfinite().all())
     max_error = errors.max().item() if finite else None
