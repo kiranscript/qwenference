@@ -1,5 +1,7 @@
 # Fused BF16 decode versus default llama.cpp on a Colab T4
 
+[Repeat on a second T4 and combined results](../tg128-fused-graph-repeat/README.md)
+
 **Preliminary, single session.** One fresh T4 ran Qwen3.5-0.8B BF16, batch
 size 1, `tg128` at depth zero with the same SHA-256-verified GGUF.
 

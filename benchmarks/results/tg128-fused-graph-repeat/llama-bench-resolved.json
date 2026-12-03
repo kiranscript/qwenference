@@ -1,0 +1,24 @@
+{
+  "command": [
+    "/tmp/qwenference-4a1bealj/build/bin/llama-bench",
+    "-m",
+    "/tmp/qwenference-4a1bealj/Qwen3.5-0.8B-BF16.gguf",
+    "-p",
+    "0",
+    "-n",
+    "128",
+    "-d",
+    "0",
+    "-o",
+    "json",
+    "-v",
+    "-r",
+    "1"
+  ],
+  "gpu_layers": 26,
+  "total_offloadable_layers": 26,
+  "flash_attention": true,
+  "n_ctx": 256,
+  "n_batch": 128,
+  "n_ubatch": 128
+}
