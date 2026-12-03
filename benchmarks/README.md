@@ -8,6 +8,7 @@ the authenticated Google Colab CLI available locally.
 ```sh
 python3 benchmarks/tg128.py --baseline-only --output benchmarks/results/tg128-baseline
 python3 benchmarks/tg128.py --output benchmarks/results/tg128-paired
+python3 benchmarks/tg128.py --graph --output benchmarks/results/tg128-graph-paired
 ```
 
 Each command starts and releases a fresh T4 VM. The runner uploads the committed
@@ -37,3 +38,19 @@ session. Processes follow ABBA order with ten seconds of cooldown before each
 run and five repetitions per process. Review `session.json`, `parity.json`,
 `llama-bench-resolved.json` and the per-run JSON and CSV files alongside
 `paired.json`. The row is **preliminary, single session**.
+
+## Decode experiments
+
+`--candidate-only` compares the selected qwenference path with its control
+on one T4. It verifies the same GGUF and saves parity, an operator profile, and
+raw repetitions. This mode runs two processes per path in ABBA order.
+
+```sh
+python3 benchmarks/tg128.py --candidate-only --output benchmarks/results/tg128-native-head
+python3 benchmarks/tg128.py --candidate-only --native-projections --output benchmarks/results/tg128-native-projections
+python3 benchmarks/tg128.py --candidate-only --graph --output benchmarks/results/tg128-native-graph
+```
+
+The graph uses the native BF16 projections and reads only the live F16 KV
+prefix. The graph parity check compares replay and reset with the uncaptured
+native path at depth zero.

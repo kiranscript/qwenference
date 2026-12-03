@@ -22,6 +22,13 @@ def test_paired_row_requires_passing_parity():
         paired_row(runs, {"passed": False})
 
 
+def test_paired_graph_row_uses_real_variant_name():
+    runs = {"llama-bench": [{"avg_ts": 100}], "graph": [{"avg_ts": 110}]}
+    result = paired_row(runs, {"passed": True}, "graph")
+    assert result["graph_tokens_per_second"] == 110
+    assert result["graph_over_llama_cpp"] == 1.1
+
+
 @pytest.mark.skipif(
     not os.environ.get("QWENFERENCE_TEST_GGUF"),
     reason="set QWENFERENCE_TEST_GGUF to the pinned dev checkpoint",

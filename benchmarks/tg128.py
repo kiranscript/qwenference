@@ -320,30 +320,40 @@ def install(work, bundle, *, candidate_only=False):
     return project
 
 
-def paired_row(runs, parity):
+def paired_row(runs, parity, variant="eager"):
     if not parity["passed"]:
         raise ValueError("A paired result requires passing logits parity")
     llama_rate = median(row["avg_ts"] for row in runs["llama-bench"])
-    eager_rate = median(row["avg_ts"] for row in runs["eager"])
+    engine_rate = median(row["avg_ts"] for row in runs[variant])
+    name = variant.replace("-", "_")
     return {
         "label": "preliminary, single session",
         "llama_cpp_tokens_per_second": llama_rate,
-        "eager_tokens_per_second": eager_rate,
-        "eager_over_llama_cpp": eager_rate / llama_rate,
+        f"{name}_tokens_per_second": engine_rate,
+        f"{name}_over_llama_cpp": engine_rate / llama_rate,
     }
 
 
-def paired(work, project, model, binary, revision):
+def cuda_environment(python):
+    return os.environ | {
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "OMP_NUM_THREADS": "2",
+        "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}",
+    }
+
+
+def paired(work, project, model, binary, revision, *, variant="eager"):
     python = project / ".venv" / "bin" / "python"
     eager = [str(python), "-m", "benchmarks.eager"]
-    env = os.environ | {"HF_HUB_DISABLE_PROGRESS_BARS": "1", "OMP_NUM_THREADS": "2"}
-    print("Checking cached eager logits against the FP32 reference", flush=True)
+    env = cuda_environment(python)
+    flags = [] if variant == "eager" else [f"--{variant}"]
+    print(f"Checking {variant} logits against the FP32 reference", flush=True)
     parity_log = work / "parity.log"
     try:
         with parity_log.open("w") as log:
             parity = json.loads(
                 output(
-                    [*eager, "parity", str(model), revision],
+                    [*eager, "parity", str(model), revision, *flags],
                     cwd=project,
                     env=env,
                     stderr=log,
@@ -356,15 +366,16 @@ def paired(work, project, model, binary, revision):
         raise RuntimeError(f"Logits parity failed: {parity}")
 
     baseline_resolution(binary, model, work)
-    runs = {"llama-bench": [], "eager": []}
-    emit("run-order.json", {"engines": RUN_ORDER, "cooldown_seconds": COOLDOWN_SECONDS})
-    for index, engine in enumerate(RUN_ORDER, start=1):
+    runs = {"llama-bench": [], variant: []}
+    order = [variant if engine == "eager" else engine for engine in RUN_ORDER]
+    emit("run-order.json", {"engines": order, "cooldown_seconds": COOLDOWN_SECONDS})
+    for index, engine in enumerate(order, start=1):
         time.sleep(COOLDOWN_SECONDS)
         name = f"{index:02d}-{engine}"
         if engine == "llama-bench":
             result = baseline(binary, model, work, name)
         else:
-            command = [*eager, "measure", str(model), revision]
+            command = [*eager, "measure", str(model), revision, *flags]
             result = measured(command, work, name, cwd=project, env=env)
         [row] = result
         if any(row[key] != CELL[key] for key in ("n_gen", "n_prompt", "n_depth")):
@@ -372,17 +383,12 @@ def paired(work, project, model, binary, revision):
         if len(row["samples_ns"]) != CELL["repetitions"]:
             raise ValueError(f"Unexpected repetition count from {name}")
         runs[engine].append(row)
-    emit("paired.json", paired_row(runs, parity))
+    emit("paired.json", paired_row(runs, parity, variant))
 
 
 def candidate(work, project, model, revision, *, variant):
     python = project / ".venv" / "bin" / "python"
-    env = os.environ | {
-        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
-        "OMP_NUM_THREADS": "2",
-        "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}",
-    }
-    run_options = {"cwd": project, "env": env}
+    run_options = {"cwd": project, "env": cuda_environment(python)}
     test_log = work / "kernel-tests.log"
     try:
         logged(
@@ -444,9 +450,7 @@ def candidate(work, project, model, revision, *, variant):
     )
 
 
-def remote(
-    session, revision, bundle=None, *, candidate_only=False, variant="native-head"
-):
+def remote(session, revision, bundle=None, *, candidate_only=False, variant="eager"):
     with tempfile.TemporaryDirectory(prefix="qwenference-") as directory:
         work = Path(directory)
         build_log = work / "build.log"
@@ -464,7 +468,7 @@ def remote(
             assert binary is not None
             baseline(binary, model, work, "llama-bench")
             if project is not None:
-                paired(work, project, model, binary, revision)
+                paired(work, project, model, binary, revision, variant=variant)
             else:
                 baseline_resolution(binary, model, work)
         except subprocess.CalledProcessError:
@@ -518,7 +522,7 @@ def launch(destination, session, baseline_only, candidate_only, variant):
             command.extend(["--bundle", base64.b64encode(bundle).decode()])
         if candidate_only:
             command.append("--candidate-only")
-        if variant != "native-head":
+        if variant in ("native-projections", "graph"):
             command.append(f"--{variant}")
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
@@ -567,9 +571,11 @@ def main():
         else "native-projections"
         if args.native_projections
         else "native-head"
+        if args.candidate_only
+        else "eager"
     )
-    if variant != "native-head" and not args.candidate_only:
-        parser.error(f"--{variant} requires --candidate-only")
+    if args.baseline_only and variant != "eager":
+        parser.error(f"--{variant} requires a qwenference run")
     if args.remote:
         session, revision = args.remote
         remote(
