@@ -1,0 +1,8 @@
+[
+  "/tmp/qwenference-tswmr23x/project/.venv/bin/python",
+  "-m",
+  "benchmarks.eager",
+  "measure",
+  "/tmp/qwenference-tswmr23x/Qwen3.5-0.8B-BF16.gguf",
+  "27fa190aa072bb89dab940b866098b443b306b94"
+]

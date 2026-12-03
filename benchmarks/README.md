@@ -1,5 +1,7 @@
 # Preliminary BF16 tg128 on a Colab T4
 
+[Measured result and raw artifacts](results/tg128-paired/README.md)
+
 Run from a commit containing the benchmark and lock file, with Python 3.12 and
 the authenticated Google Colab CLI available locally.
 
