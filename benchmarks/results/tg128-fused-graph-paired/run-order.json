@@ -1,0 +1,15 @@
+{
+  "engines": [
+    "llama-bench",
+    "fused-graph",
+    "fused-graph",
+    "llama-bench",
+    "llama-bench",
+    "fused-graph",
+    "fused-graph",
+    "llama-bench",
+    "llama-bench",
+    "fused-graph"
+  ],
+  "cooldown_seconds": 10
+}

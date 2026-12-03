@@ -1,0 +1,13 @@
+[
+  "/tmp/qwenference-08j01k7l/build/bin/llama-bench",
+  "-m",
+  "/tmp/qwenference-08j01k7l/Qwen3.5-0.8B-BF16.gguf",
+  "-p",
+  "0",
+  "-n",
+  "128",
+  "-d",
+  "0",
+  "-o",
+  "json"
+]
