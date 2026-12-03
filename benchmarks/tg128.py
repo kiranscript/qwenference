@@ -375,7 +375,7 @@ def paired(work, project, model, binary, revision):
     emit("paired.json", paired_row(runs, parity))
 
 
-def candidate(work, project, model, revision):
+def candidate(work, project, model, revision, *, native_projections=False):
     python = project / ".venv" / "bin" / "python"
     env = os.environ | {
         "HF_HUB_DISABLE_PROGRESS_BARS": "1",
@@ -393,24 +393,32 @@ def candidate(work, project, model, revision):
     finally:
         emit(test_log.name, test_log.read_text())
     eager = [str(python), "-m", "benchmarks.eager"]
+    variant = "native-projections" if native_projections else "native-head"
+    native_flags = [f"--{variant}"]
     parity = measured(
-        [*eager, "parity", str(model), revision, "--native-head"],
+        [*eager, "parity", str(model), revision, *native_flags],
         work,
         "native-parity",
         **run_options,
     )
     if not parity["passed"]:
-        raise RuntimeError(f"Native-head logits parity failed: {parity}")
+        raise RuntimeError(f"{variant} logits parity failed: {parity}")
     report = measured(
-        [str(python), "-m", "benchmarks.profile_head", str(model)],
+        [
+            str(python),
+            "-m",
+            "benchmarks.profile_head",
+            str(model),
+            *(native_flags if native_projections else []),
+        ],
         work,
         "head-profile",
         **run_options,
     )
-    rates = {"eager": [], "native-head": []}
-    for index, engine in enumerate(("eager", "native-head", "native-head", "eager"), 1):
+    rates = {"eager": [], variant: []}
+    for index, engine in enumerate(("eager", variant, variant, "eager"), 1):
         time.sleep(COOLDOWN_SECONDS)
-        flags = ["--native-head"] if engine == "native-head" else []
+        flags = native_flags if engine == variant else []
         [row] = measured(
             [*eager, "measure", str(model), revision, *flags],
             work,
@@ -423,13 +431,15 @@ def candidate(work, project, model, revision):
         {
             "head_median_ms": report["head_median_ms"],
             "eager_tokens_per_second": median(rates["eager"]),
-            "native_head_tokens_per_second": median(rates["native-head"]),
+            f"{variant.replace('-', '_')}_tokens_per_second": median(rates[variant]),
             "parity_passed": parity["passed"],
         },
     )
 
 
-def remote(session, revision, bundle=None, *, candidate_only=False):
+def remote(
+    session, revision, bundle=None, *, candidate_only=False, native_projections=False
+):
     with tempfile.TemporaryDirectory(prefix="qwenference-") as directory:
         work = Path(directory)
         build_log = work / "build.log"
@@ -442,7 +452,13 @@ def remote(session, revision, bundle=None, *, candidate_only=False):
             )
             if candidate_only:
                 assert project is not None
-                candidate(work, project, model, revision)
+                candidate(
+                    work,
+                    project,
+                    model,
+                    revision,
+                    native_projections=native_projections,
+                )
                 return
             assert binary is not None
             baseline(binary, model, work, "llama-bench")
@@ -456,7 +472,7 @@ def remote(session, revision, bundle=None, *, candidate_only=False):
             raise
 
 
-def launch(destination, session, baseline_only, candidate_only):
+def launch(destination, session, baseline_only, candidate_only, native_projections):
     root = Path(__file__).resolve().parents[1]
     revision = output(["git", "rev-parse", "HEAD"], cwd=root)
     # colab run uploads a single script. Export the committed bytes so the
@@ -500,6 +516,8 @@ def launch(destination, session, baseline_only, candidate_only):
             command.extend(["--bundle", base64.b64encode(bundle).decode()])
         if candidate_only:
             command.append("--candidate-only")
+        if native_projections:
+            command.append("--native-projections")
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             for line in process.stdout:
@@ -536,17 +554,27 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--baseline-only", action="store_true")
     modes.add_argument("--candidate-only", action="store_true")
+    parser.add_argument("--native-projections", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.native_projections and not args.candidate_only:
+        parser.error("--native-projections requires --candidate-only")
     if args.remote:
         session, revision = args.remote
-        remote(session, revision, args.bundle, candidate_only=args.candidate_only)
+        remote(
+            session,
+            revision,
+            args.bundle,
+            candidate_only=args.candidate_only,
+            native_projections=args.native_projections,
+        )
     elif args.output:
         launch(
             args.output,
             f"qwen-tg128-{uuid.uuid4().hex[:8]}",
             args.baseline_only,
             args.candidate_only,
+            args.native_projections,
         )
     else:
         parser.error("--output is required when launching locally")

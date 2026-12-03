@@ -14,9 +14,9 @@ from qwenference.model import load
 
 
 @torch.inference_mode()
-def profile_head(path):
+def profile_head(path, *, native_projections=False):
     fp32_math()
-    model = load(path, "cuda")
+    model = load(path, "cuda", native_projections=native_projections)
     weights = model.lm_head
     generator = torch.Generator(device="cuda").manual_seed(43)
     activation = torch.randn(
@@ -66,10 +66,11 @@ def profile_head(path):
         "head_samples_ms": samples,
         "head_median_ms": {name: median(values) for name, values in samples.items()},
         "profiled_tokens": 4,
-        "eager_device_kernel_count": sum(
+        "profiled_engine": "native-projections" if native_projections else "eager",
+        "device_event_count": sum(
             event.device_type.name == "CUDA" for event in (trace.events() or [])
         ),
-        "eager_operators": [
+        "operators": [
             {
                 "name": event.key,
                 "calls": event.count,
@@ -84,5 +85,11 @@ def profile_head(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
+    parser.add_argument("--native-projections", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(profile_head(args.model), allow_nan=False))
+    print(
+        json.dumps(
+            profile_head(args.model, native_projections=args.native_projections),
+            allow_nan=False,
+        )
+    )

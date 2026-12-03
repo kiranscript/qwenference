@@ -1,5 +1,6 @@
 """Batch-size-1 eager Qwen3.5 text decode from BF16 or F32 GGUF."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +10,16 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from qwenference.cuda_matvec import bf16_matvec
+
+
+def _eager_matvec(weights: Tensor, vector: Tensor) -> Tensor:
+    return weights.float() @ vector
+
+
+def _native_matvec(weights: Tensor, vector: Tensor) -> Tensor:
+    if weights.dtype == torch.bfloat16:
+        return bf16_matvec(weights, vector)
+    return _eager_matvec(weights, vector)
 
 
 def _rms(x: Tensor, weight: Tensor, eps: float) -> Tensor:
@@ -76,14 +87,20 @@ class _LinearAttention:
             self.conv.new_zeros((value_heads, self.head_dim, self.head_dim)),
         )
 
-    def step(self, x: Tensor, state: _RecurrentState, eps: float) -> Tensor:
+    def step(
+        self,
+        x: Tensor,
+        state: _RecurrentState,
+        eps: float,
+        matvec: Callable[[Tensor, Tensor], Tensor],
+    ) -> Tensor:
         value_heads = self.a_log.numel()
         key_size = self.key_heads * self.head_dim
         value_size = value_heads * self.head_dim
-        projected, gate = (self.qkv_gate.float() @ x).split(
+        projected, gate = matvec(self.qkv_gate, x).split(
             (2 * key_size + value_size, value_size)
         )
-        beta, alpha = (self.beta_alpha.float() @ x).chunk(2)
+        beta, alpha = matvec(self.beta_alpha, x).chunk(2)
         # Shift the causal convolution window and append the current projection.
         window = torch.cat((state.conv[:, 1:], projected[:, None]), dim=1)
         state.conv.copy_(window)
@@ -102,7 +119,7 @@ class _LinearAttention:
         matrix.addcmul_(k[:, :, None], delta[:, None, :])
         mixed = torch.bmm(q[:, None, :], matrix).squeeze(1) * self.head_dim**-0.5
         gated = _rms(mixed, self.norm, eps) * F.silu(gate.view_as(mixed))
-        return self.out.float() @ gated.flatten()
+        return matvec(self.out, gated.flatten())
 
 
 @dataclass
@@ -120,10 +137,17 @@ class _FullAttention:
         return _KVCache(keys, torch.empty_like(keys))
 
     def step(
-        self, x: Tensor, state: _KVCache, pos: int, cos: Tensor, sin: Tensor, eps: float
+        self,
+        x: Tensor,
+        state: _KVCache,
+        pos: int,
+        cos: Tensor,
+        sin: Tensor,
+        eps: float,
+        matvec: Callable[[Tensor, Tensor], Tensor],
     ) -> Tensor:
         head_dim = self.k_norm.numel()
-        q_gate, k, v = (self.qkv.float() @ x).split(
+        q_gate, k, v = matvec(self.qkv, x).split(
             (
                 2 * self.heads * head_dim,
                 self.kv_heads * head_dim,
@@ -140,7 +164,7 @@ class _FullAttention:
         q = q.view(self.kv_heads, self.heads // self.kv_heads, head_dim)
         scores = (q @ keys.transpose(-1, -2)) * head_dim**-0.5
         context = (scores.softmax(dim=-1) @ values).view_as(gate)
-        return self.out.float() @ (context * gate.sigmoid()).flatten()
+        return matvec(self.out, (context * gate.sigmoid()).flatten())
 
 
 @dataclass
@@ -162,6 +186,7 @@ class Model:
     rope_freqs: Tensor
     n_params: int
     native_head: bool = False
+    native_projections: bool = False
 
     def new_state(self, capacity: int) -> DecodeState:
         if capacity < 1:
@@ -178,23 +203,24 @@ class Model:
         angles = pos * self.rope_freqs
         cos, sin = angles.cos(), angles.sin()
         x = self.embedding[token].float()
+        matvec = _native_matvec if self.native_projections else _eager_matvec
         for layer, memory in zip(self.layers, state.layers, strict=True):
             normed = _rms(x, 1 + layer.input_norm, self.eps)
             if isinstance(layer.attention, _LinearAttention):
                 assert isinstance(memory, _RecurrentState)
-                attention = layer.attention.step(normed, memory, self.eps)
+                attention = layer.attention.step(normed, memory, self.eps, matvec)
             else:
                 assert isinstance(memory, _KVCache)
                 attention = layer.attention.step(
-                    normed, memory, pos, cos, sin, self.eps
+                    normed, memory, pos, cos, sin, self.eps, matvec
                 )
             x = x + attention
-            gate, up = (
-                layer.gate_up.float() @ _rms(x, 1 + layer.post_norm, self.eps)
+            gate, up = matvec(
+                layer.gate_up, _rms(x, 1 + layer.post_norm, self.eps)
             ).chunk(2)
-            x = x + layer.down.float() @ (F.silu(gate) * up)
+            x = x + matvec(layer.down, F.silu(gate) * up)
         normed = _rms(x, 1 + self.final_norm, self.eps)
-        if self.native_head:
+        if self.native_head or self.native_projections:
             logits = bf16_matvec(self.lm_head, normed)
         else:
             logits = self.lm_head.float() @ normed
@@ -203,7 +229,11 @@ class Model:
 
 
 def load(
-    path: Path, device: str | torch.device = "cpu", *, native_head: bool = False
+    path: Path,
+    device: str | torch.device = "cpu",
+    *,
+    native_head: bool = False,
+    native_projections: bool = False,
 ) -> Model:
     """Load text weights and reverse the Qwen3.5 converter's layout changes."""
     reader = GGUFReader(path)
@@ -301,8 +331,10 @@ def load(
 
     embedding = read("token_embd.weight")
     lm_head = read("output.weight") if "output.weight" in tensors else embedding
-    if native_head and (not lm_head.is_cuda or lm_head.dtype != torch.bfloat16):
-        raise ValueError("The native output head requires CUDA BF16 weights")
+    if (native_head or native_projections) and (
+        not lm_head.is_cuda or lm_head.dtype != torch.bfloat16
+    ):
+        raise ValueError("Native projections require a CUDA BF16 output head")
     rotary_dim = field("rope.dimension_count")
     rope_freqs = field("rope.freq_base") ** (
         -torch.arange(0, rotary_dim, 2, device=device).float() / rotary_dim
@@ -316,4 +348,5 @@ def load(
         rope_freqs,
         n_params,
         native_head,
+        native_projections,
     )

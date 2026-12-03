@@ -101,11 +101,13 @@ def _reference_logits(tokens, device):
 
 
 @torch.inference_mode()
-def check_logits(path, device, *, native_head=False):
+def check_logits(path, device, *, native_head=False, native_projections=False):
     fp32_math()
     tokens = PARITY["token_ids"]
     expected = _reference_logits(tokens, device)
-    eager = load(path, device, native_head=native_head)
+    eager = load(
+        path, device, native_head=native_head, native_projections=native_projections
+    )
     state = eager.new_state(len(tokens))
     actual = torch.stack([eager.decode(token, state) for token in tokens])
     errors = (actual - expected).abs()
@@ -115,6 +117,7 @@ def check_logits(path, device, *, native_head=False):
         **PARITY,
         "device": str(device),
         "native_head": native_head,
+        "native_projections": native_projections,
         "max_absolute_logit_error": max_error,
         "mean_absolute_logit_error": errors.mean().item() if finite else None,
         "top1_agreement": (
@@ -126,10 +129,12 @@ def check_logits(path, device, *, native_head=False):
     }
 
 
-def eager_row(path, revision, *, native_head=False):
+def eager_row(path, revision, *, native_head=False, native_projections=False):
     fp32_math()
     device = torch.device("cuda")
-    model = load(path, device, native_head=native_head)
+    model = load(
+        path, device, native_head=native_head, native_projections=native_projections
+    )
     state = model.new_state(CELL["n_gen"])
     vocabulary = model.embedding.shape[0]
 
@@ -167,6 +172,7 @@ def eager_row(path, revision, *, native_head=False):
             "cpu_info": cpu_info,
             "backends": "PyTorch CUDA",
             "native_head": native_head,
+            "native_projections": native_projections,
             "gpu_info": torch.cuda.get_device_name(device),
             "model_filename": str(path),
             "model_type": CELL["checkpoint"] + " BF16",
@@ -214,7 +220,9 @@ def eager_row(path, revision, *, native_head=False):
             "warmup_tokens": 1,
             "decode_dtype": "f32",
             "weight_dtype": (
-                "bf16/f32 stored, native head widens in registers"
+                "bf16/f32 stored, all BF16 projections widen in registers"
+                if native_projections
+                else "bf16/f32 stored, native head widens in registers"
                 if native_head
                 else "bf16/f32 stored, widened to f32 for each matmul"
             ),
@@ -232,13 +240,19 @@ def main():
     parser.add_argument("mode", choices=("parity", "measure"))
     parser.add_argument("model", type=Path)
     parser.add_argument("revision")
-    parser.add_argument("--native-head", action="store_true")
+    kernels = parser.add_mutually_exclusive_group()
+    kernels.add_argument("--native-head", action="store_true")
+    kernels.add_argument("--native-projections", action="store_true")
     args = parser.parse_args()
+    options = {
+        "native_head": args.native_head,
+        "native_projections": args.native_projections,
+    }
 
     if args.mode == "parity":
-        result = check_logits(args.model, "cuda", native_head=args.native_head)
+        result = check_logits(args.model, "cuda", **options)
     else:
-        result = eager_row(args.model, args.revision, native_head=args.native_head)
+        result = eager_row(args.model, args.revision, **options)
     print(json.dumps(result, allow_nan=False))
 
 
