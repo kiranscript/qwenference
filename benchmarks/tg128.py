@@ -15,7 +15,6 @@ import tarfile
 import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 
@@ -155,6 +154,7 @@ def measured(command, work, name, **kwargs):
     stdout, stderr, telemetry = (
         work / f"{name}.{suffix}" for suffix in ("json", "log", "csv")
     )
+    emit(f"{name}-command.json", command)
     print(f"Running {name}", flush=True)
     try:
         with (
@@ -203,9 +203,7 @@ def baseline_command(binary, model):
 
 
 def baseline(binary, model, work, name):
-    command = baseline_command(binary, model)
-    emit(f"{name}-command.json", command)
-    return measured(command, work, name)
+    return measured(baseline_command(binary, model), work, name)
 
 
 def baseline_resolution(binary, model, work):
@@ -220,9 +218,17 @@ def baseline_resolution(binary, model, work):
         r"resolve_fused_ops: Flash Attention (enabled|not supported, set to disabled)",
         log,
     )
+    context = {
+        key: int(value)
+        for key, value in re.findall(
+            r"llama_context: (n_ctx|n_batch|n_ubatch)\s*= (\d+)", log
+        )
+    }
     emit(path.name, log)
-    if offload is None or flash is None:
-        raise RuntimeError("Cannot resolve llama-bench GPU offload or flash attention")
+    if offload is None or flash is None or len(context) != 3:
+        raise RuntimeError(
+            "Cannot resolve llama-bench GPU offload, flash attention, or context sizes"
+        )
     emit(
         "llama-bench-resolved.json",
         {
@@ -230,6 +236,7 @@ def baseline_resolution(binary, model, work):
             "gpu_layers": int(offload[1]),
             "total_offloadable_layers": int(offload[2]),
             "flash_attention": flash[1] == "enabled",
+            **context,
         },
     )
 
@@ -311,7 +318,6 @@ def paired(work, project, model, binary, revision):
             result = baseline(binary, model, work, name)
         else:
             command = [*eager, "measure", str(model), revision]
-            emit(f"{name}-command.json", command)
             result = measured(command, work, name, cwd=project, env=env)
         [row] = result
         if any(row[key] != CELL[key] for key in ("n_gen", "n_prompt", "n_depth")):
@@ -327,14 +333,11 @@ def remote(session, revision, bundle=None):
         work = Path(directory)
         build_log = work / "build.log"
         try:
-            if bundle:
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    setup = executor.submit(install, work, bundle)
-                    model, binary = prepare(work, session, revision, build_log)
-                    project = setup.result()
+            project = install(work, bundle) if bundle else None
+            model, binary = prepare(work, session, revision, build_log)
+            if project is not None:
                 paired(work, project, model, binary, revision)
             else:
-                model, binary = prepare(work, session, revision, build_log)
                 baseline(binary, model, work, "llama-bench")
                 baseline_resolution(binary, model, work)
         except subprocess.CalledProcessError:

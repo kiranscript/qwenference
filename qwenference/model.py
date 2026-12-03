@@ -257,7 +257,9 @@ def load(path: Path, device: str | torch.device = "cpu") -> Model:
             attention = _LinearAttention(
                 torch.cat((group_qkv(qkv), grouped(gate, 0, head_dim))),
                 torch.cat((grouped(beta, 0, 1), grouped(alpha, 0, 1))),
-                group_qkv(weight("ssm_conv1d").reshape(2 * key_size + value_size, -1)),
+                group_qkv(
+                    weight("ssm_conv1d").reshape(2 * key_size + value_size, -1)
+                ).float(),
                 grouped(-read(prefix + "ssm_a"), 0, 1).log(),
                 grouped(read(prefix + "ssm_dt.bias"), 0, 1),
                 weight("ssm_norm"),
