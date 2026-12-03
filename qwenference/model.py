@@ -9,7 +9,7 @@ from gguf import GGMLQuantizationType, GGUFReader
 from torch import Tensor
 from torch.nn import functional as F
 
-from qwenference.cuda_matvec import bf16_matvec
+from qwenference.cuda_matvec import bf16_matvec, decode_attention
 
 
 def _eager_matvec(weights: Tensor, vector: Tensor) -> Tensor:
@@ -140,7 +140,7 @@ class _FullAttention:
         self,
         x: Tensor,
         state: _KVCache,
-        pos: int,
+        pos: int | Tensor,
         cos: Tensor,
         sin: Tensor,
         eps: float,
@@ -157,13 +157,19 @@ class _FullAttention:
         q, gate = q_gate.view(self.heads, 2 * head_dim).chunk(2, dim=-1)
         q = _rope(_rms(q, 1 + self.q_norm, eps), cos, sin)
         k = _rope(_rms(k.view(self.kv_heads, head_dim), 1 + self.k_norm, eps), cos, sin)
-        state.keys[:, pos].copy_(k)
-        state.values[:, pos].copy_(v.view(self.kv_heads, head_dim))
-        keys = state.keys[:, : pos + 1].float()
-        values = state.values[:, : pos + 1].float()
-        q = q.view(self.kv_heads, self.heads // self.kv_heads, head_dim)
-        scores = (q @ keys.transpose(-1, -2)) * head_dim**-0.5
-        context = (scores.softmax(dim=-1) @ values).view_as(gate)
+        v = v.view(self.kv_heads, head_dim)
+        if isinstance(pos, Tensor):
+            state.keys.index_copy_(1, pos, k[:, None, :].half())
+            state.values.index_copy_(1, pos, v[:, None, :].half())
+            context = decode_attention(q, state.keys, state.values, pos)
+        else:
+            state.keys[:, pos].copy_(k)
+            state.values[:, pos].copy_(v)
+            keys = state.keys[:, : pos + 1].float()
+            values = state.values[:, : pos + 1].float()
+            q = q.view(self.kv_heads, self.heads // self.kv_heads, head_dim)
+            scores = (q @ keys.transpose(-1, -2)) * head_dim**-0.5
+            context = (scores.softmax(dim=-1) @ values).view_as(gate)
         return matvec(self.out, (context * gate.sigmoid()).flatten())
 
 
@@ -200,9 +206,19 @@ class Model:
         pos = state.position
         if pos >= state.capacity:
             raise ValueError("Decode state capacity exceeded")
+        logits = self._decode(token, pos, state)
+        state.position += 1
+        return logits
+
+    def _decode(
+        self, token: int | Tensor, pos: int | Tensor, state: DecodeState
+    ) -> Tensor:
         angles = pos * self.rope_freqs
         cos, sin = angles.cos(), angles.sin()
-        x = self.embedding[token].float()
+        if isinstance(token, Tensor):
+            x = self.embedding.index_select(0, token).squeeze(0).float()
+        else:
+            x = self.embedding[token].float()
         matvec = _native_matvec if self.native_projections else _eager_matvec
         for layer, memory in zip(self.layers, state.layers, strict=True):
             normed = _rms(x, 1 + layer.input_norm, self.eps)
@@ -221,11 +237,8 @@ class Model:
             x = x + matvec(layer.down, F.silu(gate) * up)
         normed = _rms(x, 1 + self.final_norm, self.eps)
         if self.native_head or self.native_projections:
-            logits = bf16_matvec(self.lm_head, normed)
-        else:
-            logits = self.lm_head.float() @ normed
-        state.position += 1
-        return logits
+            return bf16_matvec(self.lm_head, normed)
+        return _eager_matvec(self.lm_head, normed)
 
 
 def load(

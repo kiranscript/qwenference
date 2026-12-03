@@ -5,6 +5,7 @@ import ctypes
 import datetime as dt
 import importlib.metadata
 import json
+import math
 import time
 from pathlib import Path
 from statistics import mean, stdev
@@ -12,6 +13,7 @@ from statistics import mean, stdev
 import torch
 
 from benchmarks.tg128 import CELL
+from qwenference.graph import GraphDecoder
 from qwenference.model import load
 
 PARITY = {
@@ -101,7 +103,9 @@ def _reference_logits(tokens, device):
 
 
 @torch.inference_mode()
-def check_logits(path, device, *, native_head=False, native_projections=False):
+def check_logits(
+    path, device, *, native_head=False, native_projections=False, graph=False
+):
     fp32_math()
     tokens = PARITY["token_ids"]
     expected = _reference_logits(tokens, device)
@@ -109,7 +113,25 @@ def check_logits(path, device, *, native_head=False, native_projections=False):
         path, device, native_head=native_head, native_projections=native_projections
     )
     state = eager.new_state(len(tokens))
-    actual = torch.stack([eager.decode(token, state) for token in tokens])
+    uncaptured = torch.stack([eager.decode(token, state) for token in tokens])
+    graph_checks = {}
+    actual = uncaptured
+    if graph:
+        decoder = GraphDecoder(eager, len(tokens))
+        actual = torch.stack([decoder.decode(token).clone() for token in tokens])
+        decoder.reset()
+        reset_error = (decoder.decode(tokens[0]) - uncaptured[0]).abs().max().item()
+        graph_error = (actual - uncaptured).abs().max().item()
+        graph_checks = {
+            "graph_max_absolute_error": graph_error
+            if math.isfinite(graph_error)
+            else None,
+            "graph_reset_max_absolute_error": reset_error
+            if math.isfinite(reset_error)
+            else None,
+            "graph_tolerance": 1e-3,
+            "graph_passed": graph_error <= 1e-3 and reset_error <= 1e-3,
+        }
     errors = (actual - expected).abs()
     finite = bool(errors.isfinite().all())
     max_error = errors.max().item() if finite else None
@@ -118,6 +140,8 @@ def check_logits(path, device, *, native_head=False, native_projections=False):
         "device": str(device),
         "native_head": native_head,
         "native_projections": native_projections,
+        "graph": graph,
+        **graph_checks,
         "max_absolute_logit_error": max_error,
         "mean_absolute_logit_error": errors.mean().item() if finite else None,
         "top1_agreement": (
@@ -125,17 +149,22 @@ def check_logits(path, device, *, native_head=False, native_projections=False):
             if finite
             else None
         ),
-        "passed": max_error is not None and max_error <= PARITY["tolerance"],
+        "passed": max_error is not None
+        and max_error <= PARITY["tolerance"]
+        and graph_checks.get("graph_passed", True),
     }
 
 
-def eager_row(path, revision, *, native_head=False, native_projections=False):
+def eager_row(
+    path, revision, *, native_head=False, native_projections=False, graph=False
+):
     fp32_math()
     device = torch.device("cuda")
     model = load(
         path, device, native_head=native_head, native_projections=native_projections
     )
-    state = model.new_state(CELL["n_gen"])
+    captured = GraphDecoder(model, CELL["n_gen"]) if graph else None
+    state = captured.state if captured is not None else model.new_state(CELL["n_gen"])
     vocabulary = model.embedding.shape[0]
 
     # This cell's GGUF has add_bos_token=false. llama-bench uses the default
@@ -147,14 +176,20 @@ def eager_row(path, revision, *, native_head=False, native_projections=False):
     def decode(count):
         token = random_token() % vocabulary
         for _ in range(count):
-            model.decode(token, state)
+            if captured is not None:
+                captured.decode(token)
+            else:
+                model.decode(token, state)
             torch.cuda.synchronize(device)
             token = random_token() % vocabulary
 
     decode(1)
     samples = []
     for _ in range(CELL["repetitions"]):
-        state.reset()
+        if captured is not None:
+            captured.reset()
+        else:
+            state.reset()
         torch.cuda.synchronize(device)
         start = time.perf_counter_ns()
         decode(CELL["n_gen"])
@@ -173,6 +208,7 @@ def eager_row(path, revision, *, native_head=False, native_projections=False):
             "backends": "PyTorch CUDA",
             "native_head": native_head,
             "native_projections": native_projections,
+            "cuda_graph": graph,
             "gpu_info": torch.cuda.get_device_name(device),
             "model_filename": str(path),
             "model_type": CELL["checkpoint"] + " BF16",
@@ -243,10 +279,12 @@ def main():
     kernels = parser.add_mutually_exclusive_group()
     kernels.add_argument("--native-head", action="store_true")
     kernels.add_argument("--native-projections", action="store_true")
+    kernels.add_argument("--graph", action="store_true")
     args = parser.parse_args()
     options = {
         "native_head": args.native_head,
-        "native_projections": args.native_projections,
+        "native_projections": args.native_projections or args.graph,
+        "graph": args.graph,
     }
 
     if args.mode == "parity":

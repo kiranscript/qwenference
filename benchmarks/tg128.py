@@ -375,7 +375,7 @@ def paired(work, project, model, binary, revision):
     emit("paired.json", paired_row(runs, parity))
 
 
-def candidate(work, project, model, revision, *, native_projections=False):
+def candidate(work, project, model, revision, *, variant):
     python = project / ".venv" / "bin" / "python"
     env = os.environ | {
         "HF_HUB_DISABLE_PROGRESS_BARS": "1",
@@ -386,14 +386,20 @@ def candidate(work, project, model, revision, *, native_projections=False):
     test_log = work / "kernel-tests.log"
     try:
         logged(
-            [str(python), "-m", "pytest", "-q", "tests/test_cuda_matvec.py"],
+            [
+                str(python),
+                "-m",
+                "pytest",
+                "-q",
+                "tests/test_cuda_matvec.py",
+                "tests/test_cuda_attention.py",
+            ],
             test_log,
             **run_options,
         )
     finally:
         emit(test_log.name, test_log.read_text())
     eager = [str(python), "-m", "benchmarks.eager"]
-    variant = "native-projections" if native_projections else "native-head"
     native_flags = [f"--{variant}"]
     parity = measured(
         [*eager, "parity", str(model), revision, *native_flags],
@@ -409,16 +415,17 @@ def candidate(work, project, model, revision, *, native_projections=False):
             "-m",
             "benchmarks.profile_head",
             str(model),
-            *(native_flags if native_projections else []),
+            *(native_flags if variant != "native-head" else []),
         ],
         work,
         "head-profile",
         **run_options,
     )
-    rates = {"eager": [], variant: []}
-    for index, engine in enumerate(("eager", variant, variant, "eager"), 1):
+    control = "native-projections" if variant == "graph" else "eager"
+    rates = {control: [], variant: []}
+    for index, engine in enumerate((control, variant, variant, control), 1):
         time.sleep(COOLDOWN_SECONDS)
-        flags = native_flags if engine == variant else []
+        flags = [f"--{engine}"] if engine != "eager" else []
         [row] = measured(
             [*eager, "measure", str(model), revision, *flags],
             work,
@@ -430,7 +437,7 @@ def candidate(work, project, model, revision, *, native_projections=False):
         "candidate.json",
         {
             "head_median_ms": report["head_median_ms"],
-            "eager_tokens_per_second": median(rates["eager"]),
+            f"{control.replace('-', '_')}_tokens_per_second": median(rates[control]),
             f"{variant.replace('-', '_')}_tokens_per_second": median(rates[variant]),
             "parity_passed": parity["passed"],
         },
@@ -438,7 +445,7 @@ def candidate(work, project, model, revision, *, native_projections=False):
 
 
 def remote(
-    session, revision, bundle=None, *, candidate_only=False, native_projections=False
+    session, revision, bundle=None, *, candidate_only=False, variant="native-head"
 ):
     with tempfile.TemporaryDirectory(prefix="qwenference-") as directory:
         work = Path(directory)
@@ -452,13 +459,7 @@ def remote(
             )
             if candidate_only:
                 assert project is not None
-                candidate(
-                    work,
-                    project,
-                    model,
-                    revision,
-                    native_projections=native_projections,
-                )
+                candidate(work, project, model, revision, variant=variant)
                 return
             assert binary is not None
             baseline(binary, model, work, "llama-bench")
@@ -472,7 +473,7 @@ def remote(
             raise
 
 
-def launch(destination, session, baseline_only, candidate_only, native_projections):
+def launch(destination, session, baseline_only, candidate_only, variant):
     root = Path(__file__).resolve().parents[1]
     revision = output(["git", "rev-parse", "HEAD"], cwd=root)
     # colab run uploads a single script. Export the committed bytes so the
@@ -509,6 +510,7 @@ def launch(destination, session, baseline_only, candidate_only, native_projectio
                     "pyproject.toml",
                     "qwenference",
                     "tests/test_cuda_matvec.py",
+                    "tests/test_cuda_attention.py",
                     "uv.lock",
                 ],
                 cwd=root,
@@ -516,8 +518,8 @@ def launch(destination, session, baseline_only, candidate_only, native_projectio
             command.extend(["--bundle", base64.b64encode(bundle).decode()])
         if candidate_only:
             command.append("--candidate-only")
-        if native_projections:
-            command.append("--native-projections")
+        if variant != "native-head":
+            command.append(f"--{variant}")
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             for line in process.stdout:
@@ -554,11 +556,20 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--baseline-only", action="store_true")
     modes.add_argument("--candidate-only", action="store_true")
-    parser.add_argument("--native-projections", action="store_true")
+    kernels = parser.add_mutually_exclusive_group()
+    kernels.add_argument("--native-projections", action="store_true")
+    kernels.add_argument("--graph", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.native_projections and not args.candidate_only:
-        parser.error("--native-projections requires --candidate-only")
+    variant = (
+        "graph"
+        if args.graph
+        else "native-projections"
+        if args.native_projections
+        else "native-head"
+    )
+    if variant != "native-head" and not args.candidate_only:
+        parser.error(f"--{variant} requires --candidate-only")
     if args.remote:
         session, revision = args.remote
         remote(
@@ -566,7 +577,7 @@ def main():
             revision,
             args.bundle,
             candidate_only=args.candidate_only,
-            native_projections=args.native_projections,
+            variant=variant,
         )
     elif args.output:
         launch(
@@ -574,7 +585,7 @@ def main():
             f"qwen-tg128-{uuid.uuid4().hex[:8]}",
             args.baseline_only,
             args.candidate_only,
-            args.native_projections,
+            variant,
         )
     else:
         parser.error("--output is required when launching locally")

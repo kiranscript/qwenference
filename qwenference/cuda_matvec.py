@@ -1,4 +1,4 @@
-"""CUDA BF16 matrix-vector projection with FP32 input, accumulation, and output."""
+"""Native CUDA kernels for BF16 decode."""
 
 from functools import cache
 from pathlib import Path
@@ -13,7 +13,10 @@ def _load_kernel() -> None:
 
     load(
         name="qwenference_cuda_matvec",
-        sources=[str(Path(__file__).with_name("cuda_matvec.cu"))],
+        sources=[
+            str(Path(__file__).with_name(name))
+            for name in ("cuda_matvec.cu", "cuda_attention.cu")
+        ],
         extra_cuda_cflags=["-O3"],
         is_python_module=False,
     )
@@ -23,3 +26,11 @@ def bf16_matvec(weights: Tensor, vector: Tensor) -> Tensor:
     """Multiply a CUDA BF16 matrix by a CUDA FP32 vector on the current stream."""
     _load_kernel()
     return torch.ops.qwenference.bf16_matvec(weights, vector)
+
+
+def decode_attention(
+    query: Tensor, keys: Tensor, values: Tensor, position: Tensor
+) -> Tensor:
+    """Read the active FP16 KV prefix at a device-resident, zero-based position."""
+    _load_kernel()
+    return torch.ops.qwenference.decode_attention(query, keys, values, position)

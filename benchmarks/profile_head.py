@@ -10,11 +10,12 @@ from torch.profiler import ProfilerActivity, profile
 
 from benchmarks.eager import PARITY, fp32_math
 from qwenference.cuda_matvec import bf16_matvec
+from qwenference.graph import GraphDecoder
 from qwenference.model import load
 
 
 @torch.inference_mode()
-def profile_head(path, *, native_projections=False):
+def profile_head(path, *, native_projections=False, graph=False):
     fp32_math()
     model = load(path, "cuda", native_projections=native_projections)
     weights = model.lm_head
@@ -43,13 +44,20 @@ def profile_head(path, *, native_projections=False):
         end.synchronize()
         samples[name].append(begin.elapsed_time(end))
 
-    state = model.new_state(8)
+    captured = GraphDecoder(model, 8) if graph else None
+    state = captured.state if captured is not None else model.new_state(8)
+
+    def decode(token):
+        if captured is not None:
+            return captured.decode(token)
+        return model.decode(token, state)
+
     for token in PARITY["token_ids"][:4]:
-        model.decode(token, state)
+        decode(token)
         torch.cuda.synchronize()
     with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as trace:
         for token in PARITY["token_ids"][4:8]:
-            model.decode(token, state)
+            decode(token)
             torch.cuda.synchronize()
     operators = sorted(
         trace.key_averages(),
@@ -66,7 +74,11 @@ def profile_head(path, *, native_projections=False):
         "head_samples_ms": samples,
         "head_median_ms": {name: median(values) for name, values in samples.items()},
         "profiled_tokens": 4,
-        "profiled_engine": "native-projections" if native_projections else "eager",
+        "profiled_engine": "graph"
+        if graph
+        else "native-projections"
+        if native_projections
+        else "eager",
         "device_event_count": sum(
             event.device_type.name == "CUDA" for event in (trace.events() or [])
         ),
@@ -86,10 +98,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
     parser.add_argument("--native-projections", action="store_true")
+    parser.add_argument("--graph", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
-            profile_head(args.model, native_projections=args.native_projections),
+            profile_head(
+                args.model,
+                native_projections=args.native_projections or args.graph,
+                graph=args.graph,
+            ),
             allow_nan=False,
         )
     )
