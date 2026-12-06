@@ -8,15 +8,18 @@ from generate import generate
 from qwenference import Model
 
 
-def _write_tiny_gguf(path: Path) -> Path:
+def _write_tiny_gguf(path: Path, *, split=False) -> Path:
     rng = np.random.default_rng(0)
     vocab, hidden, ffn = 32, 16, 24
-    kh, vh, hd, heads, kv_heads, conv_k = 2, 4, 4, 4, 2, 3
+    kh, vh, hd, heads, kv_heads, conv_k = 2, 6, 4, 4, 2, 3
     ks, vs = kh * hd, vh * hd
     w = GGUFWriter(path, "qwen35")
     w.add_uint32("qwen35.block_count", 3)
     w.add_uint32("qwen35.nextn_predict_layers", 1)
-    w.add_array("qwen35.attention.recurrent_layers", [1, 0, 0])
+    if split:
+        w.add_uint32("qwen35.full_attention_interval", 2)
+    else:
+        w.add_array("qwen35.attention.recurrent_layers", [1, 0, 0])
     w.add_uint32("qwen35.ssm.group_count", kh)
     w.add_uint32("qwen35.ssm.time_step_rank", vh)
     w.add_uint32("qwen35.ssm.state_size", hd)
@@ -42,13 +45,20 @@ def _write_tiny_gguf(path: Path) -> Path:
         )
 
     add_bf16("token_embd.weight", (vocab, hidden))
+    add_bf16("output.weight", (vocab, hidden))
     add_f32("output_norm.weight", (hidden,))
 
     p = "blk.0."
     add_f32(p + "attn_norm.weight", (hidden,))
     add_f32(p + "post_attention_norm.weight", (hidden,))
-    add_bf16(p + "attn_qkv_gate.weight", (2 * ks + 2 * vs, hidden))
-    add_bf16(p + "ssm_beta_alpha.weight", (2 * vh, hidden))
+    if split:
+        add_bf16(p + "attn_qkv.weight", (2 * ks + vs, hidden))
+        add_bf16(p + "attn_gate.weight", (vs, hidden))
+        add_bf16(p + "ssm_beta.weight", (vh, hidden))
+        add_bf16(p + "ssm_alpha.weight", (vh, hidden))
+    else:
+        add_bf16(p + "attn_qkv_gate.weight", (2 * ks + 2 * vs, hidden))
+        add_bf16(p + "ssm_beta_alpha.weight", (2 * vh, hidden))
     add_f32(p + "ssm_conv1d.weight", (2 * ks + vs, conv_k))
     add_f32(p + "ssm_a", (vh,))
     add_f32(p + "ssm_dt.bias", (vh,))
@@ -101,3 +111,12 @@ def test_generate_cli_helper_greedy_loop(tmp_path: Path):
     out = generate(model.decode, [2, 4, 6], max_tokens=5, eos_id=None)
     assert len(out) == 5
     assert all(0 <= tok < 32 for tok in out)
+
+
+def test_split_and_fused_gguf_produce_the_same_logits(tmp_path: Path):
+    fused = Model(_write_tiny_gguf(tmp_path / "fused.gguf"))
+    split = Model(_write_tiny_gguf(tmp_path / "split.gguf", split=True))
+    for model in (fused, split):
+        model.prepare(4)
+    for token in (2, 4, 6, 11):
+        torch.testing.assert_close(split.decode(token), fused.decode(token), rtol=0, atol=0)

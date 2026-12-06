@@ -1,4 +1,4 @@
-"""Minimal Qwen3.5 BF16/F32 GGUF inference engine."""
+"""Minimal Qwen3.5 and Qwen3.8 BF16/F32 GGUF inference engine."""
 
 from functools import cache
 from pathlib import Path
@@ -45,11 +45,17 @@ class Model:
                 return torch.from_numpy(t.data.copy()).to(device)
             raise ValueError(f"Unsupported tensor type for {k}: {t.tensor_type}")
 
+        def read_fused(p, name, *parts):
+            if f"{p}{name}.weight" in tensors:
+                return read(name, p)
+            return torch.cat([read(part, p) for part in parts])
+
         kh, vh = meta["ssm.group_count"], meta["ssm.time_step_rank"]
         hd = meta["ssm.state_size"]
         if vh % kh or meta["ssm.inner_size"] != vh * hd:
             raise ValueError("Unsupported Qwen3.5 recurrent head dimensions")
         ks, vs, qkv_s = kh * hd, vh * hd, (2 * kh + vh) * hd
+        # GGUF tiles V heads by repetition. Decode groups them by K head.
         order = torch.arange(vh, device=device).view(vh // kh, kh).T.flatten()
 
         def grp(v, dim=0, w=1):
@@ -61,13 +67,19 @@ class Model:
             return torch.cat([qk, *(grp(c, 0, hd) for c in rest.split(vs))])
 
         n_layers = meta["block_count"] - meta.get("nextn_predict_layers", 0)
+        recurrent = meta.get("attention.recurrent_layers")
+        if recurrent is None:
+            interval = meta.get("full_attention_interval", 4)
+            recurrent = [(i + 1) % interval != 0 for i in range(n_layers)]
         self.layers = []
-        for i, linear in enumerate(meta["attention.recurrent_layers"][:n_layers]):
+        for i, linear in enumerate(recurrent[:n_layers]):
             p = f"blk.{i}."
             if linear:
                 attn = (
-                    grp_qkv(read("attn_qkv_gate", p)),
-                    torch.cat([grp(c) for c in read("ssm_beta_alpha", p).chunk(2)]),
+                    grp_qkv(read_fused(p, "attn_qkv_gate", "attn_qkv", "attn_gate")),
+                    torch.cat([
+                        grp(c) for c in read_fused(p, "ssm_beta_alpha", "ssm_beta", "ssm_alpha").chunk(2)
+                    ]),
                     grp_qkv(read("ssm_conv1d", p).reshape(qkv_s, -1)).float(),
                     *(grp(read(k, p)) for k in ("ssm_a", "ssm_dt.bias")),
                     read("ssm_norm", p).float(),
