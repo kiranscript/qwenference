@@ -101,7 +101,6 @@ def run_cell(work, project, binary, logits, grid, size, env):
                 *release_check,
                 mode,
                 str(work),
-                str(project),
                 str(model),
                 str(project / GRID),
             ]
@@ -117,6 +116,41 @@ def run_cell(work, project, binary, logits, grid, size, env):
             raise ValueError("CUDA graph depth parity failed")
 
         if size == grid["parity"]["corpus_checkpoint"]:
+            config = grid["parity"]
+            parity_env = env | {"NVIDIA_TF32_OVERRIDE": "0"}
+            parity_options = {"cwd": project, "env": parity_env}
+            stage = "save BF16 corpus log probabilities with llama-perplexity"
+            text = work / "corpus.txt"
+            text.write_text(
+                "\n\n".join(
+                    (project / name).read_text() for name in config["corpus_files"]
+                )
+            )
+            perplexity = [
+                str(binary.with_name("llama-perplexity")),
+                "-m",
+                str(model),
+                "-c",
+                str(config["corpus_chunk_size"]),
+                "-b",
+                "1",
+                "-ub",
+                "1",
+            ]
+            dump_log = work / "llama-perplexity-dump.log"
+            logged(
+                [
+                    *perplexity,
+                    "--file",
+                    str(text),
+                    "--chunks",
+                    str(config["corpus_chunks"]),
+                    "--kl-divergence-base",
+                    str(work / "llama-bf16.kld"),
+                ],
+                dump_log,
+                **parity_options,
+            )
             stage = "FP32 reference corpus KLD"
             print(f"{size}: {stage}", flush=True)
             corpus = parity_check("corpus")
@@ -128,7 +162,7 @@ def run_cell(work, project, binary, logits, grid, size, env):
             ]
             emit(prefix + "corpus-tokens.json", token_ids)
             stage = "validate the corpus scorer against llama-perplexity"
-            parity_env = env | {"NVIDIA_TF32_OVERRIDE": "0"}
+            probe_log = work / "corpus-llama.log"
             logged(
                 [
                     str(logits),
@@ -136,30 +170,30 @@ def run_cell(work, project, binary, logits, grid, size, env):
                     str(work / "corpus-tokens.txt"),
                     str(work / "corpus-llama.f32"),
                 ],
-                work / "corpus-llama.log",
-                cwd=project,
-                env=parity_env,
+                probe_log,
+                **parity_options,
             )
+            score_log = work / "llama-perplexity.log"
             logged(
                 [
-                    str(binary.with_name("llama-perplexity")),
-                    "-m",
-                    str(model),
-                    "-c",
-                    str(grid["parity"]["corpus_chunk_size"]),
-                    "-b",
-                    "1",
-                    "-ub",
-                    "1",
+                    *perplexity,
                     "--kl-divergence",
                     "--kl-divergence-base",
                     str(work / "transformers-fp32.kld"),
                 ],
-                work / "llama-perplexity.log",
-                cwd=project,
-                env=parity_env,
+                score_log,
+                **parity_options,
             )
+            for log_path in (dump_log, probe_log, score_log):
+                offload = re.search(
+                    r"offloaded (\d+)/(\d+) layers to GPU", log_path.read_text()
+                )
+                if not offload or offload[1] != offload[2] or int(offload[1]) == 0:
+                    raise ValueError(
+                        f"Corpus parity did not fully offload the model in {log_path.name}"
+                    )
             tier3 = parity_check("compare-llama")
+            write_json(work / "tier3.json", tier3)
             emit(prefix + "tier3.json", tier3)
             if not tier3["passed"]:
                 raise ValueError("Corpus KLD or Python scorer parity failed")
@@ -236,6 +270,7 @@ def run_cell(work, project, binary, logits, grid, size, env):
             "llama-parity.log",
             "release-parity.log",
             "corpus-llama.log",
+            "llama-perplexity-dump.log",
             "llama-perplexity.log",
         ):
             path = work / name
@@ -246,6 +281,7 @@ def run_cell(work, project, binary, logits, grid, size, env):
             work / "qwenference.npy",
             work / "llama.f32",
             work / "corpus-llama.f32",
+            work / "llama-bf16.kld",
             work / "transformers-fp32.kld",
         ):
             path.unlink(missing_ok=True)
@@ -368,10 +404,28 @@ def remote(work, bundle, revision, session):
             if log.is_file():
                 emit(log.name, log.read_text()[-24000:])
 
-    completed = [
-        run_cell(work / size, project, binary, logits, grid, size, env)
-        for size in grid["cells"]
-    ]
+    completed = []
+    dev = grid["parity"]["corpus_checkpoint"]
+    completed.append(run_cell(work / dev, project, binary, logits, grid, dev, env))
+    tier3 = work / dev / "tier3.json"
+    corpus_passed = tier3.is_file() and json.loads(tier3.read_text())["passed"]
+    for size in grid["cells"]:
+        if size == dev:
+            continue
+        if corpus_passed:
+            completed.append(
+                run_cell(work / size, project, binary, logits, grid, size, env)
+            )
+        else:
+            emit(
+                f"{size}/status.json",
+                {
+                    "status": "blocked",
+                    "stage": "session FP32 corpus KLD",
+                    "reason": f"The {dev} dev checkpoint corpus gate did not pass",
+                },
+            )
+            completed.append(False)
     if not all(completed):
         raise SystemExit("One or more cells are blocked")
 
@@ -481,6 +535,7 @@ def launch(destination, *, high_mem):
             transcript = (destination / "colab.log").read_text()
             reason = f"Colab CLI exited with status {exit_code} before the GPU check"
             for message in (
+                "HTTP 503",
                 "Service Unavailable",
                 "Allocation refused",
                 "Backend rejected accelerator",

@@ -1,6 +1,7 @@
 """Summarize two Colab BF16 tg128 sessions and plot their measured rates."""
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -9,7 +10,7 @@ from statistics import median
 from typing import NamedTuple
 
 from benchmarks.bf16_tg128 import GRID
-from benchmarks.tg128 import RUN_ORDER
+from benchmarks.tg128 import RUN_ORDER, TELEMETRY_FIELDS
 
 ENGINES = ("llama-bench", "fused-graph")
 
@@ -41,7 +42,7 @@ def read_json(path: Path):
     return json.loads(path.read_text())
 
 
-def read_rates(directory: Path, grid, size: str) -> Pair:
+def read_rates(directory: Path, grid, size: str, gpu_name: str) -> Pair:
     protocol = read_json(directory / "run-order.json")
     order = protocol["engines"]
     expected = ["fused-graph" if engine == "eager" else engine for engine in RUN_ORDER]
@@ -58,10 +59,8 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
         grid["parity"]["graph_depths"]
     ):
         raise ValueError("Missing passing graph checks at the pinned depths")
-    if (
-        size == grid["parity"]["corpus_checkpoint"]
-        and not read_json(directory / "tier3.json")["passed"]
-    ):
+    dev = grid["parity"]["corpus_checkpoint"]
+    if not read_json(directory.parent / dev / "tier3.json")["passed"]:
         raise ValueError("Missing passing dev checkpoint corpus KLD")
     resolved = read_json(directory / "llama-bench-resolved.json")
     layers = resolved["gpu_layers"]
@@ -72,6 +71,15 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
     for index, engine in enumerate(order, start=1):
         stem = f"{index:02d}-{engine}"
         [row] = read_json(directory / f"{stem}.json")
+        if (
+            row["gpu_info"] != gpu_name
+            or Path(row["model_filename"]).name != grid["cells"][size]["file"]
+        ):
+            raise ValueError(f"{stem} names the wrong GPU or model")
+        if engine == "llama-bench" and any(
+            row[key] != value for key, value in grid["llama_bench_defaults"].items()
+        ):
+            raise ValueError(f"{stem} did not use default llama-bench settings")
         pin = grid[
             "llama_cpp_commit" if engine == "llama-bench" else "qwenference_commit"
         ]
@@ -92,9 +100,12 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
             or not row["fused_norms"]
         ):
             raise ValueError(f"{stem} did not use batch-1 fused graph decode")
-        telemetry = directory / f"{stem}.csv"
-        if len(telemetry.read_text().splitlines()) < 2:
-            raise ValueError(f"{stem} has no GPU telemetry")
+        with (directory / f"{stem}.csv").open() as stream:
+            reader = csv.reader(stream, skipinitialspace=True)
+            header = [label.split()[0] for label in next(reader, []) if label]
+            sample = next(reader, [])
+        if header != TELEMETRY_FIELDS.split(",") or len(sample) != len(header):
+            raise ValueError(f"{stem} has no valid GPU telemetry")
         rate = row["avg_ts"]
         if not math.isfinite(rate) or rate <= 0:
             raise ValueError(f"{stem} has an invalid rate")
@@ -107,7 +118,7 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
     return Pair(llama, qwen, layers, resolved["flash_attention"])
 
 
-def cell_results(directory: Path, grid, verified: bool) -> dict[str, Pair | str]:
+def cell_results(directory: Path, grid, gpu_name: str | None) -> dict[str, Pair | str]:
     results: dict[str, Pair | str] = {}
     for size in grid["cells"]:
         cell = directory / size
@@ -115,8 +126,8 @@ def cell_results(directory: Path, grid, verified: bool) -> dict[str, Pair | str]
         try:
             if status_path.is_file():
                 status = read_json(status_path)
-                if status["status"] == "complete" and verified:
-                    results[size] = read_rates(cell, grid, size)
+                if status["status"] == "complete" and gpu_name is not None:
+                    results[size] = read_rates(cell, grid, size, gpu_name)
                 elif status["status"] == "complete":
                     results[size] = "Session GPU or engine pins could not be verified"
                 else:
@@ -133,30 +144,37 @@ def cell_results(directory: Path, grid, verified: bool) -> dict[str, Pair | str]
     return results
 
 
+def verified_session(session: Path, grid):
+    try:
+        device = read_json(session / "session.json")
+        gpu = device["gpu"]
+        if (
+            "A100" in gpu["name"]
+            and "40GB" in gpu["name"]
+            and 39500 <= gpu["total_mib"] <= 41000
+            and gpu["compute_capability"] == "8.0"
+            and all(gpu[key] for key in ("driver", "uuid"))
+            and all(device[key] for key in ("vm_hostname", "session", "runner_commit"))
+            and device["qwenference_commit"] == grid["qwenference_commit"]
+            and device["llama_cpp_commit"] == grid["llama_cpp_commit"]
+        ):
+            return device
+    except (KeyError, OSError, TypeError, ValueError):
+        pass
+    return None
+
+
 def report(destination: Path, sessions: list[Path], grid) -> None:
-    devices = []
-    for session in sessions:
-        manifest = session / "session.json"
-        devices.append(read_json(manifest) if manifest.is_file() else None)
-    verified = [
-        device is not None
-        and "A100" in device["gpu"]["name"]
-        and "40GB" in device["gpu"]["name"]
-        and 39500 <= device["gpu"]["total_mib"] <= 41000
-        and device["gpu"]["compute_capability"] == "8.0"
-        and device["qwenference_commit"] == grid["qwenference_commit"]
-        and device["llama_cpp_commit"] == grid["llama_cpp_commit"]
-        for device in devices
-    ]
+    devices = [verified_session(session, grid) for session in sessions]
     results = [
-        cell_results(session, grid, valid)
-        for session, valid in zip(sessions, verified, strict=True)
+        cell_results(session, grid, device["gpu"]["name"] if device else None)
+        for session, device in zip(sessions, devices, strict=True)
     ]
 
     comparable = False
     pair_issue = "Both sessions need a verified 40 GB A100"
     first, second = devices
-    if all(verified) and first is not None and second is not None:
+    if first is not None and second is not None:
         comparable = (
             first["vm_hostname"] != second["vm_hostname"]
             and first["session"] != second["session"]
@@ -188,6 +206,10 @@ def report(destination: Path, sessions: list[Path], grid) -> None:
         "| Checkpoint | Colab session | llama.cpp tokens/s | qwenference tokens/s | Change | GPU offload | FlashAttention | Outcome across sessions |",
         "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
     ]
+    if not any(
+        isinstance(pair, Pair) for result in results for pair in result.values()
+    ):
+        lines[2:2] = ["No A100 timing results were recorded.", ""]
     blocked: dict[tuple[int, str], list[str]] = {}
     for size in grid["cells"]:
         pairs = [result[size] for result in results]
@@ -286,7 +308,8 @@ def plot(path: Path, sessions: list[dict[str, Pair | str]], grid) -> None:
         default=0,
     )
     for index, (axis, session) in enumerate(zip(axes, sessions, strict=True), start=1):
-        axis.set_title(f"Colab session {index}", loc="left", fontweight="semibold")
+        label = "Colab session" if max_rate else "Planned Colab session"
+        axis.set_title(f"{label} {index}", loc="left", fontweight="semibold")
         axis.set_yticks(range(len(sizes)), sizes)
         axis.set_ylim(len(sizes) - 0.5, -0.5)
         axis.set_axisbelow(True)
@@ -332,7 +355,9 @@ def plot(path: Path, sessions: list[dict[str, Pair | str]], grid) -> None:
                     fontsize=9,
                 )
     figure.suptitle(
-        "Qwen3.5 BF16 writing speed by model size",
+        "Qwen3.5 BF16 writing speed by model size"
+        if max_rate
+        else "Qwen3.5 BF16 benchmark status",
         x=0.08,
         ha="left",
         fontsize=18,
