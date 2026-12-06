@@ -88,7 +88,10 @@ ARTIFACT = "QWENFERENCE_ARTIFACT "
 
 
 def emit(path, value):
-    print(ARTIFACT + json.dumps([path, value], allow_nan=False), flush=True)
+    print(
+        ARTIFACT + json.dumps({"name": path, "value": value}, allow_nan=False),
+        flush=True,
+    )
 
 
 def output(command, **kwargs):
@@ -580,9 +583,11 @@ def launch(destination, gpu, sizes, high_mem):
             with (destination / "colab.log").open("w") as log:
                 for line in process.stdout:
                     if line.startswith(ARTIFACT):
-                        name, value = json.loads(line.removeprefix(ARTIFACT))
-                        if not re.fullmatch(
-                            r"(?:[A-Za-z0-9.]+/)?[a-z-]+\.(json|log)", name
+                        artifact = json.loads(line.removeprefix(ARTIFACT))
+                        name, value = artifact["name"], artifact["value"]
+                        directory, slash, filename = name.rpartition("/")
+                        if (slash and directory not in sizes) or not re.fullmatch(
+                            r"[a-z-]+\.(json|log)", filename
                         ):
                             raise ValueError(f"Invalid artifact name: {name}")
                         path = destination / name

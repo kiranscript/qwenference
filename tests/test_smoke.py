@@ -9,11 +9,11 @@ from qwenference import Model
 
 
 def _write_tiny_gguf(
-    path: Path, *, split=False, interval=False, separate_head=False, vh=4
+    path: Path, *, split=False, interval=False, separate_head=False, kh=2, vh=4
 ) -> Path:
     rng = np.random.default_rng(0)
     vocab, hidden, ffn = 32, 16, 24
-    kh, hd, heads, kv_heads, conv_k = 2, 4, 4, 2, 3
+    hd, heads, kv_heads, conv_k = 4, 4, 2, 3
     ks, vs = kh * hd, vh * hd
     w = GGUFWriter(path, "qwen35")
     w.add_uint32("qwen35.block_count", 3)
@@ -117,10 +117,17 @@ def test_generate_cli_helper_greedy_loop(tmp_path: Path):
 
 
 def test_split_and_fused_gguf_produce_the_same_logits(tmp_path: Path):
-    fused = Model(_write_tiny_gguf(tmp_path / "fused.gguf", separate_head=True, vh=6))
+    fused = Model(
+        _write_tiny_gguf(tmp_path / "fused.gguf", separate_head=True, kh=16, vh=48)
+    )
     split = Model(
         _write_tiny_gguf(
-            tmp_path / "split.gguf", split=True, interval=True, separate_head=True, vh=6
+            tmp_path / "split.gguf",
+            split=True,
+            interval=True,
+            separate_head=True,
+            kh=16,
+            vh=48,
         )
     )
     for model in (fused, split):
