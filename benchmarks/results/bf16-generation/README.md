@@ -28,9 +28,13 @@ a maximum absolute logit error of 0.5 and at least 95% top-1 agreement.
 
 | Checkpoint | Max absolute logit error | Top-1 agreement | Per-position results |
 | --- | ---: | ---: | --- |
+| Qwen3.5-0.8B | 0.00431 | 61/61 | [Parity](t4/0.8B/parity.json) |
+| Qwen3.5-2B | 0.00524 | 61/61 | [Parity](t4/2B/parity.json) |
+| Qwen3.5-4B | 0.00346 | 61/61 | [Parity](t4/4B/parity.json) |
 | Qwen3.5-9B | 0.00345 | 61/61 | [Parity](a100/9B/parity.json) |
 
-The T4 same-file results are pending its pinned llama.cpp build.
+The per-position arrays follow the `sequences` order in each parity file.
+Each sequence lists the prompt token IDs followed by the continuation IDs.
 
 ## Prior 0.8B evidence
 
