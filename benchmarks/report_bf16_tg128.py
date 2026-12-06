@@ -9,6 +9,7 @@ from statistics import median
 from typing import NamedTuple
 
 from benchmarks.bf16_tg128 import GRID
+from benchmarks.tg128 import RUN_ORDER
 
 ENGINES = ("llama-bench", "fused-graph")
 
@@ -41,14 +42,27 @@ def read_json(path: Path):
 
 
 def read_rates(directory: Path, grid, size: str) -> Pair:
-    order = read_json(directory / "run-order.json")["engines"]
-    for engine in ENGINES:
-        if order.count(engine) != grid["processes_per_engine"]:
-            raise ValueError(f"Wrong number of {engine} processes")
+    protocol = read_json(directory / "run-order.json")
+    order = protocol["engines"]
+    expected = ["fused-graph" if engine == "eager" else engine for engine in RUN_ORDER]
+    if order != expected or protocol["cooldown_seconds"] != grid["cooldown_seconds"]:
+        raise ValueError("Wrong process order or cooldown")
+    if protocol["speculation"] or protocol["token_stream"]["add_bos"]:
+        raise ValueError("Unexpected speculation or automatic BOS insertion")
     if read_json(directory / "checkpoint.json") != grid["cells"][size]:
         raise ValueError("Reported checkpoint does not match the pinned file")
     if not read_json(directory / "parity.json")["passed"]:
         raise ValueError("Logits or CUDA graph parity failed")
+    graph = read_json(directory / "graph-depths.json")
+    if not graph["passed"] or set(map(int, graph["depths"])) != set(
+        grid["parity"]["graph_depths"]
+    ):
+        raise ValueError("Missing passing graph checks at the pinned depths")
+    if (
+        size == grid["parity"]["corpus_checkpoint"]
+        and not read_json(directory / "tier3.json")["passed"]
+    ):
+        raise ValueError("Missing passing dev checkpoint corpus KLD")
     resolved = read_json(directory / "llama-bench-resolved.json")
     layers = resolved["gpu_layers"]
     if not 0 < layers == resolved["total_offloadable_layers"]:
@@ -58,13 +72,26 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
     for index, engine in enumerate(order, start=1):
         stem = f"{index:02d}-{engine}"
         [row] = read_json(directory / f"{stem}.json")
+        pin = grid[
+            "llama_cpp_commit" if engine == "llama-bench" else "qwenference_commit"
+        ]
+        if len(row["build_commit"]) < 7 or not pin.startswith(row["build_commit"]):
+            raise ValueError(f"{stem} has the wrong engine revision")
         if any(
             row[key] != grid["workload"][key]
             for key in ("n_prompt", "n_gen", "n_depth")
         ):
             raise ValueError(f"{stem} has the wrong workload")
-        if len(row["samples_ns"]) != grid["repetitions"] or not all(row["samples_ns"]):
+        if len(row["samples_ns"]) != grid["repetitions"] or any(
+            elapsed <= 0 for elapsed in row["samples_ns"]
+        ):
             raise ValueError(f"{stem} has incomplete timing samples")
+        if engine == "fused-graph" and (
+            row["n_batch"] != grid["workload"]["batch_size"]
+            or not row["cuda_graph"]
+            or not row["fused_norms"]
+        ):
+            raise ValueError(f"{stem} did not use batch-1 fused graph decode")
         telemetry = directory / f"{stem}.csv"
         if len(telemetry.read_text().splitlines()) < 2:
             raise ValueError(f"{stem} has no GPU telemetry")
@@ -80,7 +107,7 @@ def read_rates(directory: Path, grid, size: str) -> Pair:
     return Pair(llama, qwen, layers, resolved["flash_attention"])
 
 
-def cell_results(directory: Path, grid) -> dict[str, Pair | str]:
+def cell_results(directory: Path, grid, verified: bool) -> dict[str, Pair | str]:
     results: dict[str, Pair | str] = {}
     for size in grid["cells"]:
         cell = directory / size
@@ -88,8 +115,10 @@ def cell_results(directory: Path, grid) -> dict[str, Pair | str]:
         try:
             if status_path.is_file():
                 status = read_json(status_path)
-                if status["status"] == "complete":
+                if status["status"] == "complete" and verified:
                     results[size] = read_rates(cell, grid, size)
+                elif status["status"] == "complete":
+                    results[size] = "Session GPU or engine pins could not be verified"
                 else:
                     results[size] = f"{status['stage']}. {status['reason']}"
             elif (directory / "failure.json").is_file():
@@ -105,19 +134,32 @@ def cell_results(directory: Path, grid) -> dict[str, Pair | str]:
 
 
 def report(destination: Path, sessions: list[Path], grid) -> None:
-    results = [cell_results(session, grid) for session in sessions]
     devices = []
     for session in sessions:
         manifest = session / "session.json"
         devices.append(read_json(manifest) if manifest.is_file() else None)
+    verified = [
+        device is not None
+        and "A100" in device["gpu"]["name"]
+        and "40GB" in device["gpu"]["name"]
+        and 39500 <= device["gpu"]["total_mib"] <= 41000
+        and device["gpu"]["compute_capability"] == "8.0"
+        and device["qwenference_commit"] == grid["qwenference_commit"]
+        and device["llama_cpp_commit"] == grid["llama_cpp_commit"]
+        for device in devices
+    ]
+    results = [
+        cell_results(session, grid, valid)
+        for session, valid in zip(sessions, verified, strict=True)
+    ]
 
     comparable = False
     pair_issue = "Both sessions need a verified 40 GB A100"
     first, second = devices
-    if first is not None and second is not None:
+    if all(verified) and first is not None and second is not None:
         comparable = (
-            first["gpu"]["uuid"] != second["gpu"]["uuid"]
-            and first["vm_hostname"] != second["vm_hostname"]
+            first["vm_hostname"] != second["vm_hostname"]
+            and first["session"] != second["session"]
             and first["gpu"]["name"] == second["gpu"]["name"]
             and first["runner_commit"] == second["runner_commit"]
         )
@@ -143,10 +185,10 @@ def report(destination: Path, sessions: list[Path], grid) -> None:
         "the same direction in both sessions. Overlapping ranges and differing",
         "session outcomes are ties.",
         "",
-        "| Checkpoint | Colab session | llama.cpp tokens/s | qwenference tokens/s | Change | GPU offload | FlashAttention | Outcome |",
+        "| Checkpoint | Colab session | llama.cpp tokens/s | qwenference tokens/s | Change | GPU offload | FlashAttention | Outcome across sessions |",
         "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
     ]
-    blocked = []
+    blocked: dict[tuple[int, str], list[str]] = {}
     for size in grid["cells"]:
         pairs = [result[size] for result in results]
         outcome = "Blocked"
@@ -168,19 +210,25 @@ def report(destination: Path, sessions: list[Path], grid) -> None:
                     f"{flash} | {outcome} |"
                 )
             else:
-                evidence = (
-                    link / size if (session / size).is_dir() else link / "colab.log"
-                )
+                if (session / size).is_dir():
+                    evidence = link / size
+                elif (session / "failure.json").is_file():
+                    evidence = link / "failure.json"
+                else:
+                    evidence = link / "colab.log"
                 lines.append(
                     f"| Qwen3.5-{size} | [{index}]({evidence}) | — | — | — | — | — | Blocked |"
                 )
-                reason = " ".join(pair.split())
-                blocked.append(f"- Session {index}, Qwen3.5-{size}. {reason}.")
+                reason = " ".join(pair.split()).rstrip(".")
+                blocked.setdefault((index, reason), []).append(size)
     if blocked or not comparable:
         lines += ["", "## Blocked measurements", ""]
         if not comparable:
             lines += [f"{pair_issue}.", ""]
-        lines.extend(blocked)
+        lines.extend(
+            f"- Session {index}, {', '.join(sizes)}. {reason}."
+            for (index, reason), sizes in blocked.items()
+        )
         lines += [
             "",
             "Retry each incomplete cell from the beginning on a fresh verified",
@@ -295,16 +343,21 @@ def plot(path: Path, sessions: list[dict[str, Pair | str]], grid) -> None:
         0.88,
         "One 40 GB Colab A100 per session · 128 tokens, one sequence, no starting context",
     )
-    figure.legend(
-        handles=[
-            Patch(color=color, label=name)
-            for color, name in zip(colors, names, strict=True)
-        ],
-        loc="upper left",
-        bbox_to_anchor=(0.07, 0.865),
-        ncol=2,
-        frameon=False,
-    )
+    if max_rate:
+        figure.legend(
+            handles=[
+                Patch(color=color, label=name)
+                for color, name in zip(colors, names, strict=True)
+            ],
+            loc="upper left",
+            bbox_to_anchor=(0.07, 0.865),
+            ncol=2,
+            frameon=False,
+        )
+    else:
+        figure.text(
+            0.08, 0.82, "No measured token rates are available.", color="#5a656b"
+        )
     figure.subplots_adjust(left=0.084, right=0.98, top=0.74, bottom=0.16, wspace=0.12)
     figure.savefig(path, dpi=170, facecolor="white")
     plt.close(figure)

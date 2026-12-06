@@ -17,6 +17,14 @@
   "repetitions": 5,
   "processes_per_engine": 5,
   "cooldown_seconds": 10,
+  "parity": {
+    "corpus_checkpoint": "0.8B",
+    "corpus_files": ["README.md", "GLOSSARY.md", "docs/adr/0002-parity-on-a-tiny-config.md", "docs/adr/0005-benchmark-fairness-rules.md"],
+    "corpus_chunks": 8,
+    "corpus_chunk_size": 512,
+    "graph_depths": [0, 4096, 16384],
+    "graph_tokens": 16
+  },
   "cells": {
     "0.8B": {
       "repo": "ggml-org/Qwen3.5-0.8B-GGUF",

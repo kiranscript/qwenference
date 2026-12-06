@@ -33,6 +33,7 @@ def run_cell(work, project, binary, logits, grid, size, env):
         emit,
         logged,
         measured,
+        output,
     )
 
     work.mkdir()
@@ -41,6 +42,7 @@ def run_cell(work, project, binary, logits, grid, size, env):
     model = work / pin["file"]
     python = str(project / ".venv/bin/python")
     gen_check = [python, "-m", "benchmarks.bf16_generation"]
+    release_check = [python, "-m", "benchmarks.bf16_benchmark_parity"]
     eager = [python, "-m", "benchmarks.eager"]
     options = {"cwd": project, "env": env}
     stage = "download and verify GGUF"
@@ -93,6 +95,74 @@ def run_cell(work, project, binary, logits, grid, size, env):
         emit(prefix + "parity.json", parity)
         if not parity["passed"]:
             raise ValueError("Same-file logits or CUDA graph parity failed")
+
+        def parity_check(mode):
+            command = [
+                *release_check,
+                mode,
+                str(work),
+                str(project),
+                str(model),
+                str(project / GRID),
+            ]
+            emit(prefix + f"parity-{mode}-command.json", command)
+            with (work / "release-parity.log").open("a") as log:
+                return json.loads(output(command, stderr=log, **options))
+
+        stage = "CUDA graph parity at the ADR context depths"
+        print(f"{size}: {stage}", flush=True)
+        graph = parity_check("graph")
+        emit(prefix + "graph-depths.json", graph)
+        if not graph["passed"]:
+            raise ValueError("CUDA graph depth parity failed")
+
+        if size == grid["parity"]["corpus_checkpoint"]:
+            stage = "FP32 reference corpus KLD"
+            print(f"{size}: {stage}", flush=True)
+            corpus = parity_check("corpus")
+            write_json(work / "corpus.json", corpus)
+            emit(prefix + "corpus.json", corpus)
+            token_ids = [
+                list(map(int, line.split()))
+                for line in (work / "corpus-tokens.txt").read_text().splitlines()
+            ]
+            emit(prefix + "corpus-tokens.json", token_ids)
+            stage = "validate the corpus scorer against llama-perplexity"
+            parity_env = env | {"NVIDIA_TF32_OVERRIDE": "0"}
+            logged(
+                [
+                    str(logits),
+                    str(model),
+                    str(work / "corpus-tokens.txt"),
+                    str(work / "corpus-llama.f32"),
+                ],
+                work / "corpus-llama.log",
+                cwd=project,
+                env=parity_env,
+            )
+            logged(
+                [
+                    str(binary.with_name("llama-perplexity")),
+                    "-m",
+                    str(model),
+                    "-c",
+                    str(grid["parity"]["corpus_chunk_size"]),
+                    "-b",
+                    "1",
+                    "-ub",
+                    "1",
+                    "--kl-divergence",
+                    "--kl-divergence-base",
+                    str(work / "transformers-fp32.kld"),
+                ],
+                work / "llama-perplexity.log",
+                cwd=project,
+                env=parity_env,
+            )
+            tier3 = parity_check("compare-llama")
+            emit(prefix + "tier3.json", tier3)
+            if not tier3["passed"]:
+                raise ValueError("Corpus KLD or Python scorer parity failed")
 
         stage = "resolve default llama-bench offload and FlashAttention"
         print(f"{size}: {stage}", flush=True)
@@ -160,11 +230,24 @@ def run_cell(work, project, binary, logits, grid, size, env):
         print(f"{size}: blocked during {stage}: {error}", flush=True)
         return False
     finally:
-        for name in ("download.log", "qwenference-parity.log", "llama-parity.log"):
+        for name in (
+            "download.log",
+            "qwenference-parity.log",
+            "llama-parity.log",
+            "release-parity.log",
+            "corpus-llama.log",
+            "llama-perplexity.log",
+        ):
             path = work / name
             if path.is_file():
                 emit(prefix + name, path.read_text())
-        for path in (model, work / "qwenference.npy", work / "llama.f32"):
+        for path in (
+            model,
+            work / "qwenference.npy",
+            work / "llama.f32",
+            work / "corpus-llama.f32",
+            work / "transformers-fp32.kld",
+        ):
             path.unlink(missing_ok=True)
 
 
@@ -252,6 +335,7 @@ def remote(work, bundle, revision, session):
             build_log,
             commit=grid["llama_cpp_commit"],
             ninja=venv / "ninja",
+            perplexity=True,
         )
         emit("build.json", build)
         source = work / "llama.cpp"
@@ -299,7 +383,12 @@ def launch(destination, *, high_mem):
     revision = output(["git", "rev-parse", "HEAD"], cwd=root)
     source = output(["git", "show", f"{revision}:{SCRIPT}"], cwd=root)
     grid = json.loads(output(["git", "show", f"{revision}:{GRID}"], cwd=root))
-    engine_files = ["qwenference", "pyproject.toml", "uv.lock"]
+    engine_files = [
+        "qwenference",
+        "pyproject.toml",
+        "uv.lock",
+        *grid["parity"]["corpus_files"],
+    ]
     pin = grid["qwenference_commit"]
     subprocess.run(
         ["git", "diff", "--quiet", pin, revision, "--", *engine_files],
@@ -317,6 +406,7 @@ def launch(destination, *, high_mem):
             "benchmarks/tg128.py",
             "benchmarks/eager.py",
             "benchmarks/bf16_generation.py",
+            "benchmarks/bf16_benchmark_parity.py",
             "benchmarks/llama_logits.cpp",
         ],
         cwd=root,
@@ -330,6 +420,7 @@ def launch(destination, *, high_mem):
         destination / "command.json",
         {
             "command": reproduce,
+            "colab_cli": output(["colab", "version"]),
             "runner_commit": revision,
             "session": session,
             "grid": grid,
@@ -383,8 +474,22 @@ def launch(destination, *, high_mem):
                     path.write_text(value)
                 else:
                     write_json(path, value)
-            if process.wait() != 0:
-                raise SystemExit(process.returncode)
+            exit_code = process.wait()
+    if exit_code:
+        failure = destination / "failure.json"
+        if not failure.exists() and not (destination / "session.json").exists():
+            transcript = (destination / "colab.log").read_text()
+            reason = f"Colab CLI exited with status {exit_code} before the GPU check"
+            for message in (
+                "Service Unavailable",
+                "Allocation refused",
+                "Backend rejected accelerator",
+            ):
+                if message in transcript:
+                    reason = message
+                    break
+            write_json(failure, {"stage": "Colab A100 allocation", "reason": reason})
+        raise SystemExit(exit_code)
     for size in grid["cells"]:
         if (
             json.loads((destination / size / "status.json").read_text())["status"]

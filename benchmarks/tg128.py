@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from statistics import median
 
+LLAMA_CPP_COMMIT = "111f429748689473e3c7250278cb1e45e2b44892"
 CELL = {
     "checkpoint": "Qwen3.5-0.8B",
     "format": "BF16",
@@ -33,7 +34,7 @@ CELL = {
         "name": "Qwen3.5-0.8B-BF16.gguf",
         "sha256": "1ca0d083937afb71f6d8b21b509e99ffa03d16a9d94ac949dbdd75240357d4de",
     },
-    "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892",
+    "llama_cpp_commit": LLAMA_CPP_COMMIT,
 }
 ARTIFACT = "QWENFERENCE_ARTIFACT "
 GPU_FIELDS = "name,uuid,driver_version,compute_cap"
@@ -141,10 +142,18 @@ def prepare(work, session, revision, build_log, *, candidate_only=False):
     return model, binary
 
 
-def build_llama(work, capability, nvcc, build_log, *, commit=None, ninja=None):
+def build_llama(
+    work,
+    capability,
+    nvcc,
+    build_log,
+    *,
+    commit=LLAMA_CPP_COMMIT,
+    ninja=None,
+    perplexity=False,
+):
     source = work / "llama.cpp"
     source.mkdir()
-    commit = commit or CELL["llama_cpp_commit"]
     for args in (
         ["init", "-q"],
         [
@@ -174,6 +183,7 @@ def build_llama(work, capability, nvcc, build_log, *, commit=None, ninja=None):
         flush=True,
     )
     start = time.monotonic()
+    targets = ["llama-bench", "llama-perplexity"] if perplexity else ["llama-bench"]
     logged(["cmake", "-S", str(source), "-B", str(build), *options], build_log)
     logged(
         [
@@ -181,7 +191,7 @@ def build_llama(work, capability, nvcc, build_log, *, commit=None, ninja=None):
             "--build",
             str(build),
             "--target",
-            "llama-bench",
+            *targets,
             "--parallel",
             str(jobs),
         ],
@@ -191,6 +201,7 @@ def build_llama(work, capability, nvcc, build_log, *, commit=None, ninja=None):
     return build / "bin" / "llama-bench", {
         "commit": commit,
         "cmake_options": options,
+        "targets": targets,
         "nvcc": nvcc,
         "build_jobs": jobs,
         "build_seconds": time.monotonic() - start,

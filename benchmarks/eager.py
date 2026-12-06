@@ -65,8 +65,7 @@ def fp32_math():
     torch.backends.cudnn.allow_tf32 = False
 
 
-@torch.inference_mode()
-def _reference_logits(tokens, device):
+def load_reference_model(device):
     from huggingface_hub import snapshot_download
     from safetensors import safe_open
     from transformers import Qwen3_5ForCausalLM, Qwen3_5TextConfig
@@ -96,7 +95,12 @@ def _reference_logits(tokens, device):
     if result.missing_keys != ["lm_head.weight"] or result.unexpected_keys:
         raise ValueError(f"Unexpected reference weights: {result}")
     reference.tie_weights()
-    reference.to(device)
+    return reference.to(device)
+
+
+@torch.inference_mode()
+def _reference_logits(tokens, device):
+    reference = load_reference_model(device)
     inputs = torch.tensor([tokens], device=device)
     return reference(inputs, use_cache=False).logits[0]
 

@@ -100,11 +100,13 @@ the same standard or high-memory VM shape for both sessions and new output
 directories for each attempt.
 
 ```sh
-python3 -m benchmarks.bf16_tg128 --output /tmp/qwen-a100-session-1
-python3 -m benchmarks.bf16_tg128 --output /tmp/qwen-a100-session-2
+results=benchmarks/results/tg128-bf16-a100-repro
+mkdir -p "$results"
+cp benchmarks/results/tg128-bf16-a100/grid.json "$results/grid.json"
+python3 -m benchmarks.bf16_tg128 --output "$results/session-1"
+python3 -m benchmarks.bf16_tg128 --output "$results/session-2"
 uv run --no-project --with matplotlib==3.10.8 -- python -m benchmarks.report_bf16_tg128 \
-    --output benchmarks/results/tg128-bf16-a100 \
-    /tmp/qwen-a100-session-1 /tmp/qwen-a100-session-2
+    --output "$results" "$results/session-1" "$results/session-2"
 ```
 
 The command records the exact runner commit alongside both engine pins. To
@@ -112,10 +114,11 @@ reproduce the recorded runs, check out the recorded runner commit for the
 first two commands and use the report script from this branch for the third.
 The runner installs locked dependencies and builds llama-bench for the VM's
 GPU with its default CUDA build settings. For each checkpoint it verifies the
-GGUF hash, reruns the same-file logits and depth-zero graph parity gates
-described above, and checks that default llama-bench offloads every layer.
-These are the parity gates for this depth-zero experiment. The release corpus
-KLD test and longer-context graph checks are defined in
+GGUF hash, reruns the same-file logits gate, verifies graph replay at depths
+0, 4096, and 16384, and checks that default llama-bench offloads every layer.
+For 0.8B, the runner also checks KL divergence against FP32 Transformers over
+the committed corpus. It checks the Python scorer against llama-perplexity
+using the same input tokens. See
 [ADR 0002](../docs/adr/0002-parity-on-a-tiny-config.md).
 
 Each timing process uses the pinned llama-bench's single-token warmup and
