@@ -88,5 +88,42 @@ and require exact top-1 agreement with the uncaptured CUDA operations.
 The output includes the reproduction command, engine revisions, GPU
 and total VRAM, per-checkpoint pins, transcripts, and parity results.
 Peak device VRAM is the largest `nvidia-smi` sample at 100 ms intervals.
+
+## Qwen3.5 BF16 decode on a 40 GB Colab A100
+
+[Writing-speed chart and per-session measurements](results/tg128-bf16-a100/README.md) ·
+[Pinned four-cell grid](results/tg128-bf16-a100/grid.json)
+
+Run both commands from a committed checkout with Python 3.12 and an
+authenticated Colab CLI. Each command requests and releases a fresh VM. Use
+the same standard or high-memory VM shape for both sessions and new output
+directories for each attempt.
+
+```sh
+python3 -m benchmarks.bf16_tg128 --output /tmp/qwen-a100-session-1
+python3 -m benchmarks.bf16_tg128 --output /tmp/qwen-a100-session-2
+uv run --no-project --with matplotlib==3.10.8 -- python -m benchmarks.report_bf16_tg128 \
+    --output benchmarks/results/tg128-bf16-a100 \
+    /tmp/qwen-a100-session-1 /tmp/qwen-a100-session-2
+```
+
+The command records the exact runner commit alongside both engine pins. To
+reproduce the recorded runs, check out the recorded runner commit for the
+first two commands and use the report script from this branch for the third.
+The runner installs locked dependencies and builds llama-bench for the VM's
+GPU with its default CUDA build settings. For each checkpoint it verifies the
+GGUF hash, reruns the same-file logits and depth-zero graph parity gates
+described above, and checks that default llama-bench offloads every layer.
+These are the parity gates for this depth-zero experiment. The release corpus
+KLD test and longer-context graph checks are defined in
+[ADR 0002](../docs/adr/0002-parity-on-a-tiny-config.md).
+
+Each timing process uses the pinned llama-bench's single-token warmup and
+glibc random token sequence. The parity probe verifies the vocabulary size and
+that automatic BOS insertion is disabled. Both engines synchronize after each
+token and reset state before each repetition. The runner samples GPU clocks,
+power, temperature, and throttling every 250 ms during each process. The
+verbose llama-bench probe shows effective offload and FlashAttention, while
+the raw timing JSON records the default options passed to the backend.
 PyTorch allocator peaks are recorded separately. See
 [the five-checkpoint status grid](results/bf16-generation/README.md).
