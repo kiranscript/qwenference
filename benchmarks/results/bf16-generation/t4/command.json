@@ -1,0 +1,14 @@
+{
+  "command": [
+    "python3",
+    "benchmarks/bf16_generation.py",
+    "--gpu",
+    "T4",
+    "--output",
+    "/tmp/qwen29-t4-verified",
+    "0.8B",
+    "2B",
+    "4B"
+  ],
+  "qwenference_commit": "5df5617020f1efbb52bc20585045b1e0934a125e"
+}

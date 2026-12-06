@@ -1,0 +1,18 @@
+{
+  "started_utc": "2026-12-06T17:07:48.919808+00:00",
+  "qwenference_commit": "da0a66d9864e14d62f136e43a219b11335124e0f",
+  "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892",
+  "speculation": false,
+  "gpu": {
+    "name": "NVIDIA A100-SXM4-40GB",
+    "total_mib": 40960,
+    "uuid": "GPU-a2f3da78-9626-b0c6-1e67-aac1444c25d1",
+    "driver": "580.82.07",
+    "compute_capability": "8.0"
+  },
+  "colab_image": "release-colab-external-images_20261203-060057_RC00",
+  "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0",
+  "checkpoints": [
+    "9B"
+  ]
+}

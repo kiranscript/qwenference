@@ -1,0 +1,35 @@
+$ /tmp/qwen-bf16-ype3h9lg/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-ype3h9lg/2B/Qwen3.5-2B-BF16.gguf --tokenizer Qwen/Qwen3.5-2B --tokenizer-revision 15852e8c16360a2fea060d615a32b45270f8a8fc --device cuda --prompt 'The capital of France is' --max-tokens 32 --report-cuda-memory
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+The capital of France is Paris.
+A. True
+B. False
+
+<think>
+Thinking Process:
+
+1.  **Analyze the Request:** The user is presenting a statement
+
+[32 tokens in 0.56s | 57.5 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 3795676672 bytes allocated, 3848273920 bytes reserved]
+$ /tmp/qwen-bf16-ype3h9lg/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-ype3h9lg/2B/Qwen3.5-2B-BF16.gguf --tokenizer Qwen/Qwen3.5-2B --tokenizer-revision 15852e8c16360a2fea060d615a32b45270f8a8fc --device cuda --prompt 'A solar eclipse occurs when the Moon' --max-tokens 32 --report-cuda-memory
+A solar eclipse occurs when the Moon passes between the Sun and Earth, blocking the Sun's light from reaching Earth. A solar eclipse can only occur when the Moon is in its new phase.
+
+
+
+[32 tokens in 0.55s | 58.2 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 3795701248 bytes allocated, 3848273920 bytes reserved]
+$ /tmp/qwen-bf16-ype3h9lg/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-ype3h9lg/2B/Qwen3.5-2B-BF16.gguf --tokenizer Qwen/Qwen3.5-2B --tokenizer-revision 15852e8c16360a2fea060d615a32b45270f8a8fc --device cuda --prompt 'def fibonacci(n):
+    if n < 2:
+        return n
+    return' --max-tokens 32 --report-cuda-memory
+def fibonacci(n):
+    if n < 2:
+        return n
+    return fibonacci(n-1) + fibonacci(n-2)
+
+# Test cases
+print(fibonacci(1))  # Output: 1
+print(f
+
+[32 tokens in 0.54s | 59.3 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 3795848704 bytes allocated, 3848273920 bytes reserved]

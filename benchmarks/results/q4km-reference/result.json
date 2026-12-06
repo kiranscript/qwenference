@@ -1,0 +1,90 @@
+{
+  "command": [
+    "llama-completion",
+    "-m",
+    "Qwen3.8-27B-Q4_K_M.gguf",
+    "-p",
+    "A solar eclipse occurs when the Moon",
+    "-n",
+    "16",
+    "-c",
+    "512",
+    "-ngl",
+    "44",
+    "-fit",
+    "off",
+    "-no-cnv",
+    "--temp",
+    "0",
+    "--log-verbosity",
+    "4",
+    "--simple-io"
+  ],
+  "layers_offloaded": 44,
+  "layers_offloadable": 65,
+  "decode_evaluations": 15,
+  "peak_device_mib": 13163,
+  "vram_sample_interval_ms": 100,
+  "checkpoint": {
+    "repo": "ggml-org/Qwen3.8-27B-GGUF",
+    "revision": "04022f64f79dd60cc01a1916a0021683f6bf5a06",
+    "file": "Qwen3.8-27B-Q4_K_M.gguf",
+    "bytes": 19403678976,
+    "sha256": "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb"
+  },
+  "llama_cpp": {
+    "release": "b12942",
+    "commit": "111f429748689473e3c7250278cb1e45e2b44892",
+    "version": "version: 1.1.0-dev (build 12942, commit 111f42974)\nbuilt with GNU 13.3.0 for Linux x86_64",
+    "release_assets_sha256": {
+      "llama-b12942-bin-ubuntu-cuda-12.8-x64.tar.gz": "5fa7b3b47d567d108207d60d19695a7077d38f380f1a7c58d8b5e5c5e37c7422",
+      "cudart-llama-b12942-bin-ubuntu-cuda-12.8-x64.tar.gz": "c45c8ae33174fb4bfbfa8dc094c2a8cfced2094b3ef7d9801300186b031dbe4c"
+    }
+  },
+  "gpu": {
+    "name": "Tesla T4",
+    "total_mib": 15360,
+    "driver": "580.82.07",
+    "compute_capability": "7.5"
+  },
+  "speculation": false,
+  "colab_session": "run-38eb08",
+  "reproduction_command": [
+    "colab",
+    "run",
+    "--gpu",
+    "T4",
+    "--timeout",
+    "1800",
+    "benchmarks/q4km_reference.py",
+    "--expected-gpu",
+    "T4",
+    "--gpu-layers",
+    "44",
+    "--max-tokens",
+    "16"
+  ],
+  "initial_generation": {
+    "command": [
+      "llama-completion",
+      "-m",
+      "Qwen3.8-27B-Q4_K_M.gguf",
+      "-p",
+      "A solar eclipse occurs when the Moon",
+      "-n",
+      "128",
+      "-c",
+      "512",
+      "-ngl",
+      "44",
+      "-fit",
+      "off",
+      "-no-cnv",
+      "--temp",
+      "0",
+      "--simple-io"
+    ],
+    "decode_evaluations": 127,
+    "transcript": "transcript-128.txt"
+  }
+}

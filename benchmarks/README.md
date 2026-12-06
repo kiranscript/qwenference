@@ -58,3 +58,51 @@ The graph uses native BF16 projections and reads only the live F16 KV prefix.
 The fused graph also uses native FP32 RMS and L2 normalization. The graph
 parity check compares replay and reset with the same CUDA operations run
 uncaptured at depth zero.
+
+## BF16 generation and logits across dense checkpoints
+
+Run the following commands from a committed checkout with an authenticated
+Colab CLI. Each command starts and releases one single-GPU session. Pick a
+new output directory for each attempt. A session can verify one checkpoint
+or reuse its llama.cpp build for several checkpoints that fit on that GPU.
+
+```sh
+python3 benchmarks/bf16_generation.py --gpu T4 --output /tmp/bf16-t4 0.8B 2B 4B
+python3 benchmarks/bf16_generation.py --gpu L4 --output /tmp/bf16-l4 9B
+python3 benchmarks/bf16_generation.py --gpu A100 --output /tmp/bf16-a100 9B
+python3 benchmarks/bf16_generation.py --gpu H100 --output /tmp/bf16-h100 27B
+```
+
+Qwen3.8-27B requires an 80 GB H100 for this check. Add `--high-mem` to
+request a high-RAM Colab VM if the standard H100 allocation is unavailable.
+
+The runner verifies each pinned BF16 GGUF hash and uses the matching pinned
+tokenizer. It saves three greedy CLI transcripts with speculation disabled.
+It then feeds the same prompt and fixed continuation token IDs into qwenference
+and the pinned llama.cpp build on that GPU, with both engines loading the same
+file. `parity.json` records every position's logit error and top-1 agreement.
+The provisional same-file gate is a maximum absolute error of 0.5 and at least
+95% top-1 agreement. Graph replay and replay after reset use a 0.001 limit
+and require exact top-1 agreement with the uncaptured CUDA operations.
+
+The output includes the reproduction command, engine revisions, GPU
+and total VRAM, per-checkpoint pins, transcripts, and parity results.
+Peak device VRAM is the largest `nvidia-smi` sample at 100 ms intervals.
+PyTorch allocator peaks are recorded separately. See
+[the five-checkpoint status grid](results/bf16-generation/README.md).
+
+## Qwen3.8-27B Q4_K_M generation with llama.cpp
+
+This generation check uses the 19.4 GB Q4_K_M checkpoint and the pinned
+llama.cpp CUDA release. The T4 command offloads 44 layers to its 15 GiB GPU
+and runs the remaining layers on CPU.
+
+```sh
+colab run --gpu T4 --timeout 1800 benchmarks/q4km_reference.py --expected-gpu T4 --gpu-layers 44 --max-tokens 16
+```
+
+The script verifies the model and release SHA-256 hashes, prints the generated
+text, and emits `QWENFERENCE_RESULT` JSON with the actual layer placement and
+sampled peak VRAM. The default generation limit is 128 tokens. A supplied
+`--work-dir` allows retries to reuse downloads after SHA-256 verification.
+See the [27B Q4_K_M run record](results/q4km-reference/README.md).

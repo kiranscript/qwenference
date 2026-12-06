@@ -1,0 +1,12 @@
+{
+  "gguf": {
+    "repo": "unsloth/Qwen3.5-2B-GGUF",
+    "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "file": "Qwen3.5-2B-BF16.gguf",
+    "sha256": "dc11be2ca4519954a3e4b013ef59497b5522209987d67891851113eda89619f1"
+  },
+  "tokenizer": {
+    "repo": "Qwen/Qwen3.5-2B",
+    "revision": "15852e8c16360a2fea060d615a32b45270f8a8fc"
+  }
+}

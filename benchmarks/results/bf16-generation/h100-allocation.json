@@ -1,0 +1,19 @@
+{
+  "date_utc": "2026-12-06",
+  "checkpoint": "Qwen3.8-27B",
+  "requested_gpu": "Colab H100 80 GB",
+  "requested_shapes": ["standard", "high-memory"],
+  "failure_stage": "allocation",
+  "error": "Backend rejected accelerator 'H100'. You may not have quota or entitlement for this accelerator on your account.",
+  "retry_condition": "Colab allocates one 80 GB H100",
+  "gguf": {
+    "repo": "ggml-org/Qwen3.8-27B-GGUF",
+    "revision": "04022f64f79dd60cc01a1916a0021683f6bf5a06",
+    "file": "Qwen3.8-27B-BF16.gguf",
+    "expected_sha256": "71835b3fc3f4f9cfddb8357919586137802ebf8551451b4487ae34cb8cbf467b"
+  },
+  "tokenizer": {
+    "repo": "Qwen/Qwen3.8-27B",
+    "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+  }
+}

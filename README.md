@@ -2,7 +2,7 @@
 
 <h1>qwenference</h1>
 
-<h3>223 lines of PyTorch. 173 lines of CUDA. +22% faster than default <code>llama.cpp</code> on a free Colab T4.</h3>
+<h3>235 lines of PyTorch. 173 lines of CUDA. +22% faster than default <code>llama.cpp</code> in the Colab T4 benchmark.</h3>
 
 <p>A minimalistic, from-scratch Qwen3.5 GGUF inference engine.<br>Loads <code>llama.cpp</code>'s own GGUF weights. Replays the entire decode step in one CUDA graph.</p>
 
@@ -10,12 +10,12 @@
 <a href="https://colab.research.google.com/github/kiranscript/qwenference/blob/master/colab_demo.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
 <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-lightgrey?style=flat-square" alt="Python 3.12"></a>
-<a href="qwenference/"><img src="https://img.shields.io/badge/engine-223%20Py%20%2B%20173%20CUDA-059669?style=flat-square" alt="396 lines total"></a>
+<a href="qwenference/"><img src="https://img.shields.io/badge/engine-235%20Py%20%2B%20173%20CUDA-059669?style=flat-square" alt="408 lines total"></a>
 </p>
 
 <table>
 <tr>
-<td align="center"><b>223 + 173</b><br><sub>lines (PyTorch + CUDA)</sub></td>
+<td align="center"><b>235 + 173</b><br><sub>lines (PyTorch + CUDA)</sub></td>
 <td align="center"><b>120.9 tok/s</b><br><sub>Colab T4 <code>tg128</code></sub></td>
 <td align="center"><b>+22.3–23.0%</b><br><sub>vs <code>llama.cpp</code> defaults</sub></td>
 <td align="center"><b>0.0094</b><br><sub>max logit err vs FP32</sub></td>
@@ -107,7 +107,7 @@ Qwen3.5 is a **hybrid architecture**: 3 out of every 4 layers are **Gated DeltaN
 Here is the entire path from naive PyTorch (`24.6 tok/s`) to beating default `llama.cpp` (`120.9 tok/s`):
 
 1. **Own the forward pass and load `llama.cpp`'s GGUF directly** ([`qwenference/__init__.py`](qwenference/__init__.py))
-   Reads `qwen35` BF16/F32 tensors directly via `gguf`, undoes the GGUF converter's grouped V-head tiling at load time, fuses `q/k/v` and `gate/up` projections, and implements both Gated DeltaNet linear attention and GQA full attention + CUDA graph capture in 223 lines of plain PyTorch.
+   Reads `qwen35` BF16/F32 tensors directly via `gguf`, undoes the GGUF converter's grouped V-head tiling at load time, fuses `q/k/v` and `gate/up` projections, and implements both Gated DeltaNet linear attention and GQA full attention + CUDA graph capture in 235 lines of plain PyTorch.
 2. **Widen BF16 weights in registers, not VRAM** ([`qwenference/kernels.cu`](qwenference/kernels.cu))
    The Tesla T4 (`sm_75`) has no native BF16 tensor cores, so `weights.float() @ vector` materializes a full FP32 copy of every weight matrix on every token. Our warp-per-row `bf16_matvec_kernel` loads 8 BF16 weights at a time via `uint4`, widens each pair in registers with a single bit-shift (`__uint_as_float(p << 16)`), and accumulates 4 independent FMA lanes in FP32. On the tied output head alone, this drops latency from `13.69 ms` to `1.91 ms` (`24.6 → 34.4 tok/s` end-to-end).
 3. **Eliminate Python & launch overhead with a single CUDA Graph** ([`qwenference/__init__.py`](qwenference/__init__.py) + [`qwenference/kernels.cu`](qwenference/kernels.cu))
@@ -121,9 +121,9 @@ Here is the entire path from naive PyTorch (`24.6 tok/s`) to beating default `ll
 
 | File | Lines | Non-blank | Role |
 | --- | ---: | ---: | --- |
-| [`qwenference/__init__.py`](qwenference/__init__.py) | 223 | 202 | GGUF loader, V-head un-tiling, Gated DeltaNet + GQA full attention, CUDA graph capture & replay |
+| [`qwenference/__init__.py`](qwenference/__init__.py) | 235 | 213 | GGUF loader, V-head un-tiling, Gated DeltaNet + GQA full attention, CUDA graph capture & replay |
 | [`qwenference/kernels.cu`](qwenference/kernels.cu) | 173 | 163 | BF16→FP32 matvec, live-KV GQA decode attention, fused RMS/L2/SiLU norm |
-| **Total engine** | **396** | **365** | **223 Python + 173 CUDA** *(plus [`generate.py`](generate.py) CLI)* |
+| **Total engine** | **408** | **376** | **235 Python + 173 CUDA** *(plus [`generate.py`](generate.py) CLI)* |
 
 ---
 
@@ -139,6 +139,7 @@ All paired runs compare `qwenference` against `llama.cpp` (`llama-bench` default
 - **Non-overlapping wins:** Every `qwenference` process beat the fastest `llama.cpp` process on both VMs (5 processes × 5 reps per engine, ABBA order with 10 s cooldown).
 - **Verified numerics:** `0.00942` max absolute logit error (`0.00028` mean) against eager FP32 Hugging Face Transformers (`Qwen/Qwen3.5-0.8B`) with `32/32` top-1 agreement; `0.0` max error for CUDA graph replay and state reset vs uncaptured CUDA ops.
 - **Full raw logs:** Every command, GPU telemetry CSV, resolved `llama-bench` flag dump, and JSON repetition is committed under [`benchmarks/results/tg128-fused-graph-repeat/`](benchmarks/results/tg128-fused-graph-repeat/README.md), [`benchmarks/results/tg128-fused-graph-paired/`](benchmarks/results/tg128-fused-graph-paired/README.md), and [`benchmarks/results/tg128-minimal-engine/`](benchmarks/results/tg128-minimal-engine/README.md) (396-line T4 verification: `119.75 tok/s`, `10/10` GPU tests, `0.00942` max error, `0.0` graph replay/reset error).
+- The dense BF16 checkpoint checks have their own [generation and logits results](benchmarks/results/bf16-generation/README.md).
 
 ---
 
@@ -146,7 +147,7 @@ All paired runs compare `qwenference` against `llama.cpp` (`llama-bench` default
 
 To save everyone time in the comments:
 
-- **What this is:** A tiny, readable PyTorch + CUDA inference engine showing how under 400 lines of focused code (223 Python + 173 CUDA) can beat default `llama.cpp` by +22–23% on a real hybrid-attention model (`Qwen3.5-0.8B` BF16) on a free Colab T4, with reproducible multi-VM benchmarks and strict FP32 parity checks.
+- **What this is:** A 408-line PyTorch + CUDA inference engine. The measured revisions ran `Qwen3.5-0.8B` BF16 with +22–23% throughput over default `llama.cpp` on free Colab T4 sessions, with reproducible multi-VM benchmarks and FP32 parity checks.
 - **What this isn't (yet):**
   - **One narrow benchmark cell:** `Qwen3.5-0.8B`, `BF16`, batch size 1, `tg128` at depth 0, Tesla T4 (`sm_75`).
   - **Compared against `llama-bench` defaults**, not hand-tuned `llama.cpp` flags/builds.

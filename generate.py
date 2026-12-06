@@ -28,18 +28,22 @@ def generate(step, prompt_ids: list[int], max_tokens: int, eos_id: int | None, o
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Greedy text generation with qwenference.")
-    p.add_argument("--model", help="Path to a Qwen3.5 BF16/F32 GGUF (downloads 0.8B BF16 if omitted).")
+    p.add_argument("--model", help="Path to a Qwen3.5 or Qwen3.8 BF16/F32 GGUF (defaults to 0.8B BF16).")
     p.add_argument("--tokenizer", default="Qwen/Qwen3.5-0.8B")
+    p.add_argument("--tokenizer-revision", help="Hugging Face tokenizer revision.")
     p.add_argument("--prompt", default="The capital of France is")
     p.add_argument("--max-tokens", type=int, default=64)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--eager", action="store_true", help="Disable CUDA graph and native CUDA kernels.")
+    p.add_argument("--report-cuda-memory", action="store_true", help="Print peak CUDA allocator usage.")
     args = p.parse_args()
 
     from huggingface_hub import hf_hub_download
     from transformers import AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
+    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, revision=args.tokenizer_revision)
+    if tokenizer is None:
+        raise SystemExit(f"Could not load tokenizer {args.tokenizer}.")
     prompt_ids = tokenizer.encode(args.prompt, add_special_tokens=False)
     if not prompt_ids:
         raise SystemExit("Prompt tokenized to zero tokens.")
@@ -71,6 +75,10 @@ def main() -> None:
     dt = time.perf_counter() - t0
     mode = "fused CUDA graph" if fused else f"eager ({args.device})"
     print(f"\n\n[{len(out)} tokens in {dt:.2f}s | {len(out) / dt:.1f} tok/s | {mode}]")
+    if args.report_cuda_memory and args.device.startswith("cuda"):
+        allocated = torch.cuda.max_memory_allocated(args.device)
+        reserved = torch.cuda.max_memory_reserved(args.device)
+        print(f"[Peak CUDA allocator: {allocated} bytes allocated, {reserved} bytes reserved]")
 
 
 if __name__ == "__main__":
