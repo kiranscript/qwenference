@@ -13,8 +13,7 @@ from statistics import mean, stdev
 import torch
 
 from benchmarks.tg128 import CELL
-from qwenference.graph import GraphDecoder
-from qwenference.model import load
+from qwenference import Model
 
 PARITY = {
     "reference": "Transformers 5.25.0 Qwen3_5ForCausalLM, eager FP32, TF32 disabled",
@@ -115,22 +114,17 @@ def check_logits(
     fp32_math()
     tokens = PARITY["token_ids"]
     expected = _reference_logits(tokens, device)
-    eager = load(
-        path,
-        device,
-        native_head=native_head,
-        native_projections=native_projections,
-        fused_norms=fused_norms,
-    )
+    native = native_head or native_projections or fused_norms
+    model = Model(path, device, native=native)
     graph_checks = {}
     if graph:
-        uncaptured = GraphDecoder(eager, len(tokens), capture=False)
-        expected_replay = torch.stack([uncaptured.decode(token) for token in tokens])
-        decoder = GraphDecoder(eager, len(tokens))
-        actual = torch.stack([decoder.decode(token).clone() for token in tokens])
-        decoder.reset()
+        model.prepare(len(tokens), graph=True, capture=False)
+        expected_replay = torch.stack([model.decode(token) for token in tokens])
+        model.prepare(len(tokens), graph=True, capture=True)
+        actual = torch.stack([model.decode(token).clone() for token in tokens])
+        model.reset()
         reset_error = (
-            (decoder.decode(tokens[0]) - expected_replay[0]).abs().max().item()
+            (model.decode(tokens[0]) - expected_replay[0]).abs().max().item()
         )
         graph_error = (actual - expected_replay).abs().max().item()
         graph_checks = {
@@ -145,8 +139,8 @@ def check_logits(
             "graph_passed": graph_error <= 1e-3 and reset_error <= 1e-3,
         }
     else:
-        state = eager.new_state(len(tokens))
-        actual = torch.stack([eager.decode(token, state) for token in tokens])
+        model.prepare(len(tokens))
+        actual = torch.stack([model.decode(token) for token in tokens])
     errors = (actual - expected).abs()
     finite = bool(errors.isfinite().all())
     max_error = errors.max().item() if finite else None
@@ -182,15 +176,9 @@ def eager_row(
 ):
     fp32_math()
     device = torch.device("cuda")
-    model = load(
-        path,
-        device,
-        native_head=native_head,
-        native_projections=native_projections,
-        fused_norms=fused_norms,
-    )
-    captured = GraphDecoder(model, CELL["n_gen"]) if graph else None
-    state = captured.state if captured is not None else model.new_state(CELL["n_gen"])
+    native = native_head or native_projections or fused_norms
+    model = Model(path, device, native=native)
+    model.prepare(CELL["n_gen"], graph=graph)
     vocabulary = model.embedding.shape[0]
 
     # This cell's GGUF has add_bos_token=false. llama-bench uses the default
@@ -202,20 +190,14 @@ def eager_row(
     def decode(count):
         token = random_token() % vocabulary
         for _ in range(count):
-            if captured is not None:
-                captured.decode(token)
-            else:
-                model.decode(token, state)
+            model.decode(token)
             torch.cuda.synchronize(device)
             token = random_token() % vocabulary
 
     decode(1)
     samples = []
     for _ in range(CELL["repetitions"]):
-        if captured is not None:
-            captured.reset()
-        else:
-            state.reset()
+        model.reset()
         torch.cuda.synchronize(device)
         start = time.perf_counter_ns()
         decode(CELL["n_gen"])

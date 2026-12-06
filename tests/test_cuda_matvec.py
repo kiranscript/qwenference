@@ -3,7 +3,7 @@ import shutil
 import pytest
 import torch
 
-from qwenference.cuda_matvec import bf16_matvec
+from qwenference import kernels
 
 
 @pytest.mark.skipif(
@@ -18,6 +18,6 @@ def test_cuda_bf16_matvec_matches_fp64_reference(columns):
     expected = (weights.double() @ vector.double()).float()
 
     with torch.cuda.stream(torch.cuda.Stream()):
-        actual = bf16_matvec(weights.cuda(), vector.cuda()).cpu()
+        actual = kernels().bf16_matvec(weights.cuda(), vector.cuda()).cpu()
 
     torch.testing.assert_close(actual, expected, atol=3e-5, rtol=2e-6)

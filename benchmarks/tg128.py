@@ -400,6 +400,7 @@ def candidate(work, project, model, revision, *, variant):
                 "tests/test_cuda_matvec.py",
                 "tests/test_cuda_attention.py",
                 "tests/test_cuda_norm.py",
+                "tests/test_smoke.py",
             ],
             test_log,
             **run_options,
@@ -428,9 +429,7 @@ def candidate(work, project, model, revision, *, variant):
         "head-profile",
         **run_options,
     )
-    control = {"fused-graph": "graph", "graph": "native-projections"}.get(
-        variant, "eager"
-    )
+    control = "eager"
     rates = {control: [], variant: []}
     for index, engine in enumerate((control, variant, variant, control), 1):
         time.sleep(COOLDOWN_SECONDS)
@@ -514,11 +513,13 @@ def launch(destination, session, baseline_only, candidate_only, variant):
                     "benchmarks/eager.py",
                     "benchmarks/profile_head.py",
                     "benchmarks/tg128.py",
+                    "generate.py",
                     "pyproject.toml",
                     "qwenference",
                     "tests/test_cuda_matvec.py",
                     "tests/test_cuda_attention.py",
                     "tests/test_cuda_norm.py",
+                    "tests/test_smoke.py",
                     "uv.lock",
                 ],
                 cwd=root,
