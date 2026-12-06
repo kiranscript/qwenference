@@ -1,0 +1,12 @@
+{
+  "command": [
+    "python3",
+    "benchmarks/bf16_generation.py",
+    "--gpu",
+    "A100",
+    "--output",
+    "/tmp/qwen29-a100-final",
+    "9B"
+  ],
+  "qwenference_commit": "da0a66d9864e14d62f136e43a219b11335124e0f"
+}

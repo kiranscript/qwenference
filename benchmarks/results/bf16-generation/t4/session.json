@@ -1,0 +1,20 @@
+{
+  "started_utc": "2026-12-06T16:59:11.795330+00:00",
+  "qwenference_commit": "5df5617020f1efbb52bc20585045b1e0934a125e",
+  "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892",
+  "speculation": false,
+  "gpu": {
+    "name": "Tesla T4",
+    "total_mib": 15360,
+    "uuid": "GPU-8ba0affe-0e24-ca8a-c047-946529a6338d",
+    "driver": "580.82.07",
+    "compute_capability": "7.5"
+  },
+  "colab_image": "release-colab-external-images_20261203-060057_RC00",
+  "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0",
+  "checkpoints": [
+    "0.8B",
+    "2B",
+    "4B"
+  ]
+}

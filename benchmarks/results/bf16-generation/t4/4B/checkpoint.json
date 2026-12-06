@@ -1,0 +1,12 @@
+{
+  "gguf": {
+    "repo": "ggml-org/Qwen3.5-4B-GGUF",
+    "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+    "file": "Qwen3.5-4B-BF16.gguf",
+    "sha256": "23ac53ca9a982b6e5f400a8d0efc97cf70734192e47ecd4babd8e7e0a53ed579"
+  },
+  "tokenizer": {
+    "repo": "Qwen/Qwen3.5-4B",
+    "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+  }
+}

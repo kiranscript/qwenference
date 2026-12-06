@@ -1,0 +1,31 @@
+$ /tmp/qwen-bf16-r903zta4/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-r903zta4/9B/Qwen3.5-9B-BF16.gguf --tokenizer Qwen/Qwen3.5-9B --tokenizer-revision c202236235762e1c871ad0ccb60c8ee5ba337b9a --device cuda --prompt 'The capital of France is' --max-tokens 32 --report-cuda-memory
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+The capital of France is Paris.
+The capital of France is Paris.
+The capital of France is Paris.
+The capital of France is Paris.
+The capital of France is
+
+[32 tokens in 0.48s | 66.0 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 17974475264 bytes allocated, 18123587584 bytes reserved]
+$ /tmp/qwen-bf16-r903zta4/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-r903zta4/9B/Qwen3.5-9B-BF16.gguf --tokenizer Qwen/Qwen3.5-9B --tokenizer-revision c202236235762e1c871ad0ccb60c8ee5ba337b9a --device cuda --prompt 'A solar eclipse occurs when the Moon' --max-tokens 32 --report-cuda-memory
+A solar eclipse occurs when the Moon passes between the Sun and Earth, casting a shadow on Earth. The Moon's shadow consists of two parts: the umbra (where the Sun is completely blocked
+
+[32 tokens in 0.48s | 66.8 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 17974540800 bytes allocated, 18123587584 bytes reserved]
+$ /tmp/qwen-bf16-r903zta4/project/.venv/bin/python generate.py --model /tmp/qwen-bf16-r903zta4/9B/Qwen3.5-9B-BF16.gguf --tokenizer Qwen/Qwen3.5-9B --tokenizer-revision c202236235762e1c871ad0ccb60c8ee5ba337b9a --device cuda --prompt 'def fibonacci(n):
+    if n < 2:
+        return n
+    return' --max-tokens 32 --report-cuda-memory
+def fibonacci(n):
+    if n < 2:
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
+
+
+def main():
+    n = int(input("Enter a number: "))
+    print
+
+[32 tokens in 0.48s | 67.3 tok/s | fused CUDA graph]
+[Peak CUDA allocator: 17974934016 bytes allocated, 18123587584 bytes reserved]
