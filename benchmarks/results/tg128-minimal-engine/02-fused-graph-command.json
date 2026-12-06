@@ -1,0 +1,9 @@
+[
+  "/tmp/qwenference-0ue3gjcy/project/.venv/bin/python",
+  "-m",
+  "benchmarks.eager",
+  "measure",
+  "/tmp/qwenference-0ue3gjcy/Qwen3.5-0.8B-BF16.gguf",
+  "ae11e1c96b2e0f5e5bf3a4fd21284faadf881f0a",
+  "--fused-graph"
+]

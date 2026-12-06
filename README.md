@@ -138,7 +138,7 @@ All paired runs compare `qwenference` against `llama.cpp` (`llama-bench` default
 
 - **Non-overlapping wins:** Every `qwenference` process beat the fastest `llama.cpp` process on both VMs (5 processes × 5 reps per engine, ABBA order with 10 s cooldown).
 - **Verified numerics:** `0.00942` max absolute logit error (`0.00028` mean) against eager FP32 Hugging Face Transformers (`Qwen/Qwen3.5-0.8B`) with `32/32` top-1 agreement; `0.0` max error for CUDA graph replay and state reset vs uncaptured CUDA ops.
-- **Full raw logs:** Every command, GPU telemetry CSV, resolved `llama-bench` flag dump, and JSON repetition is committed under [`benchmarks/results/tg128-fused-graph-repeat/`](benchmarks/results/tg128-fused-graph-repeat/README.md) and [`benchmarks/results/tg128-fused-graph-paired/`](benchmarks/results/tg128-fused-graph-paired/README.md).
+- **Full raw logs:** Every command, GPU telemetry CSV, resolved `llama-bench` flag dump, and JSON repetition is committed under [`benchmarks/results/tg128-fused-graph-repeat/`](benchmarks/results/tg128-fused-graph-repeat/README.md), [`benchmarks/results/tg128-fused-graph-paired/`](benchmarks/results/tg128-fused-graph-paired/README.md), and [`benchmarks/results/tg128-minimal-engine/`](benchmarks/results/tg128-minimal-engine/README.md) (396-line T4 verification: `119.75 tok/s`, `10/10` GPU tests, `0.00942` max error, `0.0` graph replay/reset error).
 
 ---
 
