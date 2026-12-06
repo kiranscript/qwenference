@@ -1,0 +1,6 @@
+{
+  "stage": "Colab A100 allocation",
+  "reason": "Service Unavailable",
+  "vm_assigned": false,
+  "retry_condition": "Colab allocates a fresh single-GPU 40 GB A100 VM"
+}

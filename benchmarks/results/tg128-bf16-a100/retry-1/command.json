@@ -1,0 +1,75 @@
+{
+  "command": [
+    "python3",
+    "-m",
+    "benchmarks.bf16_tg128",
+    "--output",
+    "benchmarks/results/tg128-bf16-a100/retry-1"
+  ],
+  "colab_cli": "Version: 0.8.1",
+  "runner_commit": "6309a907bc882b548f718aea9d3d5525e839780a",
+  "session": "qwen-bf16-a100-79d7fcf4",
+  "grid": {
+    "qwenference_commit": "8471f57d59cac9e1b4cbc6523604e92a6bdef609",
+    "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892",
+    "gpu": "A100",
+    "gpu_memory_gb": 40,
+    "sessions": 2,
+    "workload": {
+      "n_prompt": 0,
+      "n_gen": 128,
+      "n_depth": 0,
+      "batch_size": 1
+    },
+    "speculation": false,
+    "qwenference_mode": "fused-graph",
+    "llama_cpp_mode": "llama-bench defaults",
+    "warmup_tokens": 1,
+    "repetitions": 5,
+    "processes_per_engine": 5,
+    "cooldown_seconds": 10,
+    "parity": {
+      "corpus_checkpoint": "0.8B",
+      "corpus_files": [
+        "README.md",
+        "GLOSSARY.md",
+        "docs/adr/0002-parity-on-a-tiny-config.md",
+        "docs/adr/0005-benchmark-fairness-rules.md"
+      ],
+      "corpus_chunks": 8,
+      "corpus_chunk_size": 512,
+      "graph_depths": [
+        0,
+        4096,
+        16384
+      ],
+      "graph_tokens": 16
+    },
+    "cells": {
+      "0.8B": {
+        "repo": "ggml-org/Qwen3.5-0.8B-GGUF",
+        "revision": "1c0b5292de5ccd62235595d1557c0d70d46c3d9d",
+        "file": "Qwen3.5-0.8B-BF16.gguf",
+        "sha256": "1ca0d083937afb71f6d8b21b509e99ffa03d16a9d94ac949dbdd75240357d4de"
+      },
+      "2B": {
+        "repo": "unsloth/Qwen3.5-2B-GGUF",
+        "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        "file": "Qwen3.5-2B-BF16.gguf",
+        "sha256": "dc11be2ca4519954a3e4b013ef59497b5522209987d67891851113eda89619f1"
+      },
+      "4B": {
+        "repo": "ggml-org/Qwen3.5-4B-GGUF",
+        "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+        "file": "Qwen3.5-4B-BF16.gguf",
+        "sha256": "23ac53ca9a982b6e5f400a8d0efc97cf70734192e47ecd4babd8e7e0a53ed579"
+      },
+      "9B": {
+        "repo": "unsloth/Qwen3.5-9B-GGUF",
+        "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+        "file": "Qwen3.5-9B-BF16.gguf",
+        "sha256": "daebe40eeea7057c1cdf35ac56d13f507d8bf12171bbb7a6b6b0d3f05439159a"
+      }
+    }
+  }
+}
