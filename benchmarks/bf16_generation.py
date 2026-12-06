@@ -150,16 +150,20 @@ def decode(size, directory, model_path, device):
 
     name, _, _, _, revision = CHECKPOINTS[size]
     tokenizer = AutoTokenizer.from_pretrained(f"Qwen/{name}", revision=revision)
-    sequences = [
-        {
+    if tokenizer is None:
+        raise ValueError(f"Could not load tokenizer Qwen/{name}")
+    sequences = []
+    tokens: list[list[int]] = []
+    for prompt, continuation in PROMPTS:
+        prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
+        continuation_ids = tokenizer.encode(continuation, add_special_tokens=False)
+        tokens.append(prompt_ids + continuation_ids)
+        sequences.append({
             "prompt": prompt,
             "continuation": continuation,
-            "prompt_ids": tokenizer.encode(prompt, add_special_tokens=False),
-            "continuation_ids": tokenizer.encode(continuation, add_special_tokens=False),
-        }
-        for prompt, continuation in PROMPTS
-    ]
-    tokens = [row["prompt_ids"] + row["continuation_ids"] for row in sequences]
+            "prompt_ids": prompt_ids,
+            "continuation_ids": continuation_ids,
+        })
     (directory / "tokens.txt").write_text("".join(" ".join(map(str, row)) + "\n" for row in tokens))
     torch.set_float32_matmul_precision("highest")
     native = device == "cuda"
@@ -249,7 +253,10 @@ def remote(work, revision, bundle, requested_gpu, sizes):
     finally:
         emit(install_log.name, install_log.read_text()[-12000:])
 
-    python = str(project / ".venv/bin/python")
+    venv_bin = project / ".venv/bin"
+    # PyTorch's extension loader resolves Ninja through PATH.
+    os.environ["PATH"] = f"{venv_bin}{os.pathsep}{os.environ['PATH']}"
+    python = str(venv_bin / "python")
     runner = [python, "-m", "benchmarks.bf16_generation"]
     ready = {}
     for size in sizes:
@@ -299,7 +306,7 @@ def remote(work, revision, bundle, requested_gpu, sizes):
                     emit(f"{size}/{log.name}", log.read_text()[-16000:])
 
     if ready:
-        print("Building pinned llama.cpp CUDA reference", flush=True)
+        print("Building pinned llama.cpp for same-file logits", flush=True)
         binary = build_llama(work, project, capability)
     passed = set()
     for size, (model, decode_peak) in ready.items():

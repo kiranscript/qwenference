@@ -46,7 +46,7 @@ class Model:
             raise ValueError(f"Unsupported tensor type for {k}: {t.tensor_type}")
 
         def read_fused(p, name, *parts):
-            if f"{p}{name}.weight" in tensors:
+            if p + name in tensors or f"{p}{name}.weight" in tensors:
                 return read(name, p)
             return torch.cat([read(part, p) for part in parts])
 
@@ -75,11 +75,11 @@ class Model:
         for i, linear in enumerate(recurrent[:n_layers]):
             p = f"blk.{i}."
             if linear:
+                beta_alpha = read_fused(p, "ssm_beta_alpha", "ssm_beta", "ssm_alpha")
+                beta_alpha = torch.cat([grp(c) for c in beta_alpha.chunk(2)])
                 attn = (
                     grp_qkv(read_fused(p, "attn_qkv_gate", "attn_qkv", "attn_gate")),
-                    torch.cat([
-                        grp(c) for c in read_fused(p, "ssm_beta_alpha", "ssm_beta", "ssm_alpha").chunk(2)
-                    ]),
+                    beta_alpha,
                     grp_qkv(read("ssm_conv1d", p).reshape(qkv_s, -1)).float(),
                     *(grp(read(k, p)) for k in ("ssm_a", "ssm_dt.bias")),
                     read("ssm_norm", p).float(),

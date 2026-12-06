@@ -28,7 +28,7 @@ def generate(step, prompt_ids: list[int], max_tokens: int, eos_id: int | None, o
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Greedy text generation with qwenference.")
-    p.add_argument("--model", help="Path to a Qwen BF16/F32 GGUF (downloads 0.8B BF16 if omitted).")
+    p.add_argument("--model", help="Path to a Qwen3.5 or Qwen3.8 BF16/F32 GGUF (defaults to 0.8B BF16).")
     p.add_argument("--tokenizer", default="Qwen/Qwen3.5-0.8B")
     p.add_argument("--tokenizer-revision", help="Hugging Face tokenizer revision.")
     p.add_argument("--prompt", default="The capital of France is")
@@ -42,6 +42,8 @@ def main() -> None:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, revision=args.tokenizer_revision)
+    if tokenizer is None:
+        raise SystemExit(f"Could not load tokenizer {args.tokenizer}.")
     prompt_ids = tokenizer.encode(args.prompt, add_special_tokens=False)
     if not prompt_ids:
         raise SystemExit("Prompt tokenized to zero tokens.")

@@ -8,15 +8,15 @@ from generate import generate
 from qwenference import Model
 
 
-def _write_tiny_gguf(path: Path, *, split=False) -> Path:
+def _write_tiny_gguf(path: Path, *, split=False, interval=False, separate_head=False, vh=4) -> Path:
     rng = np.random.default_rng(0)
     vocab, hidden, ffn = 32, 16, 24
-    kh, vh, hd, heads, kv_heads, conv_k = 2, 6, 4, 4, 2, 3
+    kh, hd, heads, kv_heads, conv_k = 2, 4, 4, 2, 3
     ks, vs = kh * hd, vh * hd
     w = GGUFWriter(path, "qwen35")
     w.add_uint32("qwen35.block_count", 3)
     w.add_uint32("qwen35.nextn_predict_layers", 1)
-    if split:
+    if interval:
         w.add_uint32("qwen35.full_attention_interval", 2)
     else:
         w.add_array("qwen35.attention.recurrent_layers", [1, 0, 0])
@@ -45,7 +45,8 @@ def _write_tiny_gguf(path: Path, *, split=False) -> Path:
         )
 
     add_bf16("token_embd.weight", (vocab, hidden))
-    add_bf16("output.weight", (vocab, hidden))
+    if separate_head:
+        add_bf16("output.weight", (vocab, hidden))
     add_f32("output_norm.weight", (hidden,))
 
     p = "blk.0."
@@ -114,8 +115,10 @@ def test_generate_cli_helper_greedy_loop(tmp_path: Path):
 
 
 def test_split_and_fused_gguf_produce_the_same_logits(tmp_path: Path):
-    fused = Model(_write_tiny_gguf(tmp_path / "fused.gguf"))
-    split = Model(_write_tiny_gguf(tmp_path / "split.gguf", split=True))
+    fused = Model(_write_tiny_gguf(tmp_path / "fused.gguf", separate_head=True, vh=6))
+    split = Model(_write_tiny_gguf(
+        tmp_path / "split.gguf", split=True, interval=True, separate_head=True, vh=6
+    ))
     for model in (fused, split):
         model.prepare(4)
     for token in (2, 4, 6, 11):
