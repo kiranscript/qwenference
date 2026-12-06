@@ -65,7 +65,10 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
-    const int vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
+    const auto * vocabulary = llama_model_get_vocab(model);
+    const int vocab = llama_vocab_n_tokens(vocabulary);
+    std::cerr << "llama-logits: vocabulary " << vocab
+              << ", add_bos " << llama_vocab_get_add_bos(vocabulary) << '\n';
     auto * batch = llama_batch_ext_init(ctx);
     bool ok = true;
     for (const auto & tokens : prompts) {

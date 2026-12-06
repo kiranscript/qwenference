@@ -123,9 +123,7 @@ def check_logits(
         model.prepare(len(tokens), graph=True, capture=True)
         actual = torch.stack([model.decode(token).clone() for token in tokens])
         model.reset()
-        reset_error = (
-            (model.decode(tokens[0]) - expected_replay[0]).abs().max().item()
-        )
+        reset_error = (model.decode(tokens[0]) - expected_replay[0]).abs().max().item()
         graph_error = (actual - expected_replay).abs().max().item()
         graph_checks = {
             "graph_reference": "Same CUDA operations without graph capture",
@@ -173,6 +171,7 @@ def eager_row(
     native_projections=False,
     graph=False,
     fused_norms=False,
+    expected_vocabulary=None,
 ):
     fp32_math()
     device = torch.device("cuda")
@@ -180,8 +179,10 @@ def eager_row(
     model = Model(path, device, native=native)
     model.prepare(CELL["n_gen"], graph=graph)
     vocabulary = model.embedding.shape[0]
+    if expected_vocabulary is not None and vocabulary != expected_vocabulary:
+        raise ValueError(f"Expected {expected_vocabulary} tokens, got {vocabulary}")
 
-    # This cell's GGUF has add_bos_token=false. llama-bench uses the default
+    # The paired GGUFs have add_bos_token=false. llama-bench uses the default
     # glibc rand sequence and advances it even after the final token.
     libc = ctypes.CDLL(None)
     libc.srand(1)
@@ -220,7 +221,7 @@ def eager_row(
             "fused_norms": fused_norms,
             "gpu_info": torch.cuda.get_device_name(device),
             "model_filename": str(path),
-            "model_type": CELL["checkpoint"] + " BF16",
+            "model_type": path.stem.replace("-BF16", " BF16"),
             "model_size": path.stat().st_size,
             "model_n_params": model.n_params,
             "n_batch": 1,
@@ -285,6 +286,9 @@ def main():
     parser.add_argument("mode", choices=("parity", "measure"))
     parser.add_argument("model", type=Path)
     parser.add_argument("revision")
+    parser.add_argument(
+        "--vocabulary", type=int, help="Check the paired vocabulary size"
+    )
     kernels = parser.add_mutually_exclusive_group()
     kernels.add_argument("--native-head", action="store_true")
     kernels.add_argument("--native-projections", action="store_true")
@@ -301,7 +305,9 @@ def main():
     if args.mode == "parity":
         result = check_logits(args.model, "cuda", **options)
     else:
-        result = eager_row(args.model, args.revision, **options)
+        result = eager_row(
+            args.model, args.revision, expected_vocabulary=args.vocabulary, **options
+        )
     print(json.dumps(result, allow_nan=False))
 
 
