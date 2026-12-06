@@ -6,8 +6,7 @@ from pathlib import Path
 
 import torch
 
-from qwenference.graph import GraphDecoder
-from qwenference.model import load
+from qwenference import Model
 
 DEFAULT_GGUF = ("ggml-org/Qwen3.5-0.8B-GGUF", "Qwen3.5-0.8B-BF16.gguf")
 
@@ -47,13 +46,9 @@ def main() -> None:
 
     gguf_path = Path(args.model) if args.model else Path(hf_hub_download(*DEFAULT_GGUF))
     fused = args.device.startswith("cuda") and not args.eager
-    model = load(gguf_path, args.device, native_projections=fused, fused_norms=fused)
-    capacity = len(prompt_ids) + args.max_tokens + 1
-    if fused:
-        step = GraphDecoder(model, capacity).decode
-    else:
-        state = model.new_state(capacity)
-        step = lambda tok: model.decode(tok, state)
+    model = Model(gguf_path, args.device, native=fused)
+    model.prepare(len(prompt_ids) + args.max_tokens + 1, graph=fused)
+    step = model.decode
 
     print(args.prompt, end="", flush=True)
     printed = 0

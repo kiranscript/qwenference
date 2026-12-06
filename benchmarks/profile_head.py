@@ -9,17 +9,13 @@ import torch
 from torch.profiler import ProfilerActivity, profile
 
 from benchmarks.eager import PARITY, fp32_math
-from qwenference.cuda_matvec import bf16_matvec
-from qwenference.graph import GraphDecoder
-from qwenference.model import load
+from qwenference import Model, kernels
 
 
 @torch.inference_mode()
 def profile_head(path, *, native_projections=False, graph=False, fused_norms=False):
     fp32_math()
-    model = load(
-        path, "cuda", native_projections=native_projections, fused_norms=fused_norms
-    )
+    model = Model(path, "cuda", native=native_projections or fused_norms)
     weights = model.lm_head
     generator = torch.Generator(device="cuda").manual_seed(43)
     activation = torch.randn(
@@ -27,7 +23,7 @@ def profile_head(path, *, native_projections=False, graph=False, fused_norms=Fal
     )
     methods = {
         "torch": lambda: weights.float() @ activation,
-        "native": lambda: bf16_matvec(weights, activation),
+        "native": lambda: kernels().bf16_matvec(weights, activation),
     }
     samples = {name: [] for name in methods}
     outputs = {name: fn() for name, fn in methods.items()}
@@ -46,13 +42,8 @@ def profile_head(path, *, native_projections=False, graph=False, fused_norms=Fal
         end.synchronize()
         samples[name].append(begin.elapsed_time(end))
 
-    captured = GraphDecoder(model, 8) if graph else None
-    state = captured.state if captured is not None else model.new_state(8)
-
-    def decode(token):
-        if captured is not None:
-            return captured.decode(token)
-        return model.decode(token, state)
+    model.prepare(8, graph=graph)
+    decode = model.decode
 
     for token in PARITY["token_ids"][:4]:
         decode(token)

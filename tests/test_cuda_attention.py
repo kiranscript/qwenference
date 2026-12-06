@@ -3,7 +3,7 @@ import shutil
 import pytest
 import torch
 
-from qwenference.cuda_matvec import decode_attention
+from qwenference import kernels
 
 
 @pytest.mark.skipif(
@@ -24,5 +24,5 @@ def test_cuda_attention_uses_only_the_live_fp16_kv_prefix(length):
         values[:, :length].float().repeat_interleave(2, dim=0),
     ).squeeze(1)
     position = torch.tensor([length - 1], device="cuda")
-    actual = decode_attention(query.cuda(), keys.cuda(), values.cuda(), position).cpu()
+    actual = kernels().decode_attention(query.cuda(), keys.cuda(), values.cuda(), position).cpu()
     torch.testing.assert_close(actual, expected, atol=3e-6, rtol=2e-5)

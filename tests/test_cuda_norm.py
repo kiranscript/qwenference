@@ -3,7 +3,7 @@ import shutil
 import pytest
 import torch
 
-from qwenference.cuda_matvec import normalize_rows
+from qwenference import kernels
 
 
 @pytest.mark.skipif(
@@ -24,5 +24,5 @@ def test_cuda_normalization_matches_fp32_reference_on_strided_rows(mode):
         if gate is not None:
             expected = expected * torch.nn.functional.silu(gate)
     torch.testing.assert_close(
-        normalize_rows(x, weight, gate, eps), expected, atol=2e-6, rtol=2e-6
+        kernels().normalize_rows(x, weight, gate, eps), expected, atol=2e-6, rtol=2e-6
     )
