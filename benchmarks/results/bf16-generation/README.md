@@ -55,3 +55,6 @@ load, generation, logits and VRAM measurements are pending. Retry on an 80 GB
 Colab H100 when allocation succeeds. [Issue #35](https://github.com/kiranscript/qwenference/issues/35)
 [Pinned BF16 GGUF](https://huggingface.co/ggml-org/Qwen3.8-27B/blob/04022f64f79dd60cc01a1916a0021683f6bf5a06/Qwen3.8-27B-BF16.gguf)
 [Pinned tokenizer](https://huggingface.co/Qwen/Qwen3.8-27B/tree/37561816e66b5b9153b1b64c10968c18c1e6f4a0)
+
+The [27B Q4_K_M generation check](../q4km-reference/README.md) used llama.cpp
+with GPU and CPU layers on a Colab T4.

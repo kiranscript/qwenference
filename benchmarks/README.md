@@ -90,3 +90,19 @@ and total VRAM, per-checkpoint pins, transcripts, and parity results.
 Peak device VRAM is the largest `nvidia-smi` sample at 100 ms intervals.
 PyTorch allocator peaks are recorded separately. See
 [the five-checkpoint status grid](results/bf16-generation/README.md).
+
+## Qwen3.8-27B Q4_K_M generation with llama.cpp
+
+This generation check uses the 19.4 GB Q4_K_M checkpoint and the pinned
+llama.cpp CUDA release. The T4 command offloads 44 layers to its 15 GiB GPU
+and runs the remaining layers on CPU.
+
+```sh
+colab run --gpu T4 --timeout 1800 benchmarks/q4km_reference.py --expected-gpu T4 --gpu-layers 44 --max-tokens 16
+```
+
+The script verifies the model and release SHA-256 hashes, prints the generated
+text, and emits `QWENFERENCE_RESULT` JSON with the actual layer placement and
+sampled peak VRAM. The default generation limit is 128 tokens. A supplied
+`--work-dir` allows retries to reuse downloads after SHA-256 verification.
+See the [27B Q4_K_M run record](results/q4km-reference/README.md).
