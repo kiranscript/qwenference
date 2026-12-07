@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from statistics import median
 
+LLAMA_CPP_COMMIT = "111f429748689473e3c7250278cb1e45e2b44892"
 CELL = {
     "checkpoint": "Qwen3.5-0.8B",
     "format": "BF16",
@@ -33,7 +34,7 @@ CELL = {
         "name": "Qwen3.5-0.8B-BF16.gguf",
         "sha256": "1ca0d083937afb71f6d8b21b509e99ffa03d16a9d94ac949dbdd75240357d4de",
     },
-    "llama_cpp_commit": "111f429748689473e3c7250278cb1e45e2b44892",
+    "llama_cpp_commit": LLAMA_CPP_COMMIT,
 }
 ARTIFACT = "QWENFERENCE_ARTIFACT "
 GPU_FIELDS = "name,uuid,driver_version,compute_cap"
@@ -141,10 +142,18 @@ def prepare(work, session, revision, build_log, *, candidate_only=False):
     return model, binary
 
 
-def build_llama(work, capability, nvcc, build_log):
+def build_llama(
+    work,
+    capability,
+    nvcc,
+    build_log,
+    *,
+    commit=LLAMA_CPP_COMMIT,
+    ninja=None,
+    perplexity=False,
+):
     source = work / "llama.cpp"
     source.mkdir()
-    commit = CELL["llama_cpp_commit"]
     for args in (
         ["init", "-q"],
         [
@@ -165,11 +174,16 @@ def build_llama(work, capability, nvcc, build_log):
         "-DGGML_CUDA=ON",
         f"-DCMAKE_CUDA_ARCHITECTURES={capability.replace('.', '')}",
     ]
+    if ninja is not None:
+        options.extend(["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}"])
     jobs = min(4, len(os.sched_getaffinity(0)))
     print(
-        f"Building llama-bench at {commit[:7]} for sm_75 with {jobs} jobs", flush=True
+        f"Building llama-bench at {commit[:7]} for sm_{capability.replace('.', '')} "
+        f"with {jobs} jobs",
+        flush=True,
     )
     start = time.monotonic()
+    targets = ["llama-bench", "llama-perplexity"] if perplexity else ["llama-bench"]
     logged(["cmake", "-S", str(source), "-B", str(build), *options], build_log)
     logged(
         [
@@ -177,7 +191,7 @@ def build_llama(work, capability, nvcc, build_log):
             "--build",
             str(build),
             "--target",
-            "llama-bench",
+            *targets,
             "--parallel",
             str(jobs),
         ],
@@ -187,18 +201,19 @@ def build_llama(work, capability, nvcc, build_log):
     return build / "bin" / "llama-bench", {
         "commit": commit,
         "cmake_options": options,
+        "targets": targets,
         "nvcc": nvcc,
         "build_jobs": jobs,
         "build_seconds": time.monotonic() - start,
     }
 
 
-def measured(command, work, name, **kwargs):
+def measured(command, work, name, *, prefix="", **kwargs):
     stdout, stderr, telemetry = (
         work / f"{name}.{suffix}" for suffix in ("json", "log", "csv")
     )
-    emit(f"{name}-command.json", command)
-    print(f"Running {name}", flush=True)
+    emit(f"{prefix}{name}-command.json", command)
+    print(f"Running {prefix}{name}", flush=True)
     try:
         with (
             stdout.open("w") as out,
@@ -224,10 +239,10 @@ def measured(command, work, name, **kwargs):
                     monitor.terminate()
                 monitor.wait()
     finally:
-        emit(stderr.name, stderr.read_text())
-        emit(telemetry.name, telemetry.read_text())
+        emit(prefix + stderr.name, stderr.read_text())
+        emit(prefix + telemetry.name, telemetry.read_text())
     result = json.loads(stdout.read_text())
-    emit(stdout.name, result)
+    emit(prefix + stdout.name, result)
     if monitor_exited or len(telemetry.read_text().splitlines()) < 2:
         raise RuntimeError(f"Missing continuous GPU telemetry for {name}")
     return result
@@ -253,13 +268,16 @@ def baseline(binary, model, work, name):
     return measured(baseline_command(binary, model), work, name)
 
 
-def baseline_resolution(binary, model, work):
+def baseline_resolution(binary, model, work, *, prefix=""):
     # Probe the same context shape with verbose logging outside the reported runs.
     command = [*baseline_command(binary, model), "-v", "-r", "1"]
     path = work / "llama-bench-resolution.log"
-    with path.open("w") as log:
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=log, check=True)
-    log = path.read_text()
+    try:
+        with path.open("w") as log:
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=log, check=True)
+    finally:
+        log = path.read_text()
+        emit(prefix + path.name, log)
     offload = re.search(r"offloaded (\d+)/(\d+) layers to GPU", log)
     flash = re.search(
         r"resolve_fused_ops: Flash Attention (enabled|not supported, set to disabled)",
@@ -271,21 +289,19 @@ def baseline_resolution(binary, model, work):
             r"llama_context: (n_ctx|n_batch|n_ubatch)\s*= (\d+)", log
         )
     }
-    emit(path.name, log)
     if offload is None or flash is None or len(context) != 3:
         raise RuntimeError(
             "Cannot resolve llama-bench GPU offload, flash attention, or context sizes"
         )
-    emit(
-        "llama-bench-resolved.json",
-        {
-            "command": command,
-            "gpu_layers": int(offload[1]),
-            "total_offloadable_layers": int(offload[2]),
-            "flash_attention": flash[1] == "enabled",
-            **context,
-        },
-    )
+    resolved = {
+        "command": command,
+        "gpu_layers": int(offload[1]),
+        "total_offloadable_layers": int(offload[2]),
+        "flash_attention": flash[1] == "enabled",
+        **context,
+    }
+    emit(prefix + "llama-bench-resolved.json", resolved)
+    return resolved
 
 
 def install(work, bundle, *, candidate_only=False):
